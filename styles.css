@@ -341,7 +341,8 @@ input {
   border-radius: 18px;
   padding: 14px;
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
-  max-height: 88dvh;
+  max-height: 90dvh;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -397,6 +398,127 @@ input {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 6px;
+}
+
+.segmented-control.three-col {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+/* 極簡牆厚控制列 */
+.wall-inline-block {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wall-inline-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wall-side-mini {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.side-chip {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.side-chip.active {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.2);
+  color: #ffffff;
+}
+
+.wall-side-mini.disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+.wall-chips-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.wall-chip {
+  height: 32px;
+  min-width: 42px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.wall-chip.active {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.2);
+  color: #ffffff;
+}
+
+.wall-custom-input {
+  width: 60px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  padding: 0 6px;
+  font-size: 12.5px;
+  text-align: center;
+  outline: none;
+}
+
+.wall-custom-input:focus {
+  border-color: var(--accent);
+}
+
+.wall-custom-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.wall-custom-wide {
+  width: 120px;
+  text-align: right;
+}
+
+.wall-modal-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.secondary-full-btn {
+  width: 100%;
+  height: 42px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-elev);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
 }
 
 .seg-btn {

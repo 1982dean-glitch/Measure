@@ -45,6 +45,7 @@
       <!-- 右上角快速控制 -->
       <div class="hud-top-right">
         <button id="btnAngleSnap" class="hud-btn" type="button" title="切換轉折角度吸附">角度 45°</button>
+        <button id="btnWallDefault" class="hud-btn active" type="button" title="設定全域預設牆厚與偏移方向">牆厚 15cm</button>
         <button id="btnDisconnect" class="hud-btn hidden" type="button" title="斷開與上一段的連續起點">斷開起點</button>
         <button id="btnToggleChecks" class="hud-btn" type="button" title="顯示/隱藏檢核線">檢核顯示</button>
       </div>
@@ -95,9 +96,8 @@
         <button id="btnKeypadCancel" class="text-btn" type="button">取消</button>
       </div>
 
-      <!-- 修改既有牆線時才顯示：雙模式切換（自動整體平移 vs 僅移終點） -->
+      <!-- 修改既有牆線時才顯示：雙模式切換（自動整體平移 vs 僅移終點）與單段牆厚微調 -->
       <div id="resizeModeBox" class="option-box hidden">
-        <span class="option-label">調整方式</span>
         <div class="segmented-control">
           <button id="optShiftDownstream" class="seg-btn active" type="button" data-mode="shift_downstream">
             自動整體平移
@@ -107,6 +107,26 @@
           </button>
         </div>
         <p id="resizeModeHint" class="option-hint">後續相連的線段將保持角度與長度整體平移。</p>
+
+        <!-- 單段牆厚微調（極簡一鍵切換） -->
+        <div class="wall-inline-block">
+          <div class="wall-inline-head">
+            <span class="option-label">此牆厚度 (cm)</span>
+            <div class="wall-side-mini" id="segWallSideGroup">
+              <button class="side-chip" type="button" data-side="left">左</button>
+              <button class="side-chip" type="button" data-side="center">中</button>
+              <button class="side-chip active" type="button" data-side="right">右</button>
+            </div>
+          </div>
+          <div class="wall-chips-row" id="segWallPresetGroup">
+            <button class="wall-chip" type="button" data-thick="0">單線</button>
+            <button class="wall-chip" type="button" data-thick="10">10</button>
+            <button class="wall-chip" type="button" data-thick="12">12</button>
+            <button class="wall-chip" type="button" data-thick="15">15</button>
+            <button class="wall-chip" type="button" data-thick="20">20</button>
+            <input id="segWallCustomInput" class="wall-custom-input" type="number" inputmode="decimal" step="0.5" min="0" max="200" placeholder="自訂" />
+          </div>
+        </div>
       </div>
 
       <!-- 檢核線模式時才顯示：即時圖面距離與誤差預覽 -->
@@ -178,6 +198,50 @@
         <button class="key-btn" type="button" data-key="0">0</button>
         <button class="key-btn" type="button" data-key=".">.</button>
         <button id="btnKeypadConfirm" class="key-btn confirm-key span-2" type="button">確認套用</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 全域預設牆厚設定彈窗（極簡一鍵切換） -->
+  <div id="wallDefaultModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="sheet-card">
+      <div class="sheet-header">
+        <div>
+          <h2 class="sheet-title">全域預設牆厚</h2>
+          <p class="sheet-subtitle">新畫牆線自動套用；點選任一牆段可再單獨微調</p>
+        </div>
+        <button id="btnCloseWallModal" class="text-btn" type="button">關閉</button>
+      </div>
+
+      <div class="option-box">
+        <span class="option-label">常用牆厚 (cm)</span>
+        <div class="wall-chips-row" id="globalWallPresetGroup">
+          <button class="wall-chip" type="button" data-thick="0">單線</button>
+          <button class="wall-chip" type="button" data-thick="10">10</button>
+          <button class="wall-chip" type="button" data-thick="12">12</button>
+          <button class="wall-chip" type="button" data-thick="15">15</button>
+          <button class="wall-chip" type="button" data-thick="20">20</button>
+          <button class="wall-chip" type="button" data-thick="24">24</button>
+        </div>
+        <div class="wall-custom-row">
+          <span class="option-label">自訂厚度 (cm)</span>
+          <input id="globalWallCustomInput" class="text-input wall-custom-wide" type="number" inputmode="decimal" step="0.5" min="0" max="200" placeholder="0 = 純單線" />
+        </div>
+      </div>
+
+      <div class="option-box">
+        <span class="option-label">牆厚偏移方向（相對畫線方向）</span>
+        <div class="segmented-control three-col" id="globalWallSideGroup">
+          <button class="seg-btn" type="button" data-side="left">左側</button>
+          <button class="seg-btn" type="button" data-side="center">置中</button>
+          <button class="seg-btn active" type="button" data-side="right">右側</button>
+        </div>
+        <p class="option-hint">繞房間逆時針畫內牆時，選「右側」牆厚會自動往室外長，不吃室內淨尺寸。</p>
+      </div>
+
+      <div class="wall-modal-actions">
+        <button id="btnApplyWallFuture" class="primary-full-btn" type="button">設為後續新牆預設</button>
+        <button id="btnApplyWallAll" class="secondary-full-btn" type="button">套用到目前全部既有牆</button>
       </div>
     </div>
   </div>

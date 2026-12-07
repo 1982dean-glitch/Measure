@@ -36,7 +36,11 @@ export function createEmptyProject(name = '新丈量空間') {
       angleSnapDeg: 45,
       cumulativeDimension: false,
       minSegmentLengthCm: 1.0,
-      maxCanvasRangeCm: 4000.0
+      maxCanvasRangeCm: 4000.0,
+      defaultWall: {
+        thicknessCm: 15.0,
+        offsetSide: 'right'
+      }
     },
     nodes: [],
     segments: [],
@@ -63,7 +67,11 @@ export function createSampleProject() {
       angleSnapDeg: 45,
       cumulativeDimension: false,
       minSegmentLengthCm: 1.0,
-      maxCanvasRangeCm: 4000.0
+      maxCanvasRangeCm: 4000.0,
+      defaultWall: {
+        thicknessCm: 15.0,
+        offsetSide: 'right'
+      }
     },
     nodes: [
       { id: 'n1', x: 0.0, y: 0.0 },
@@ -81,7 +89,7 @@ export function createSampleProject() {
         angleDeg: 0,
         layer: 'A-WALL-MEAS',
         note: '電視主牆',
-        wall: null,
+        wall: { thicknessCm: 15.0, offsetSide: 'right' },
         openings: []
       },
       {
@@ -92,7 +100,7 @@ export function createSampleProject() {
         angleDeg: 90,
         layer: 'A-WALL-MEAS',
         note: '落地窗側牆',
-        wall: null,
+        wall: { thicknessCm: 15.0, offsetSide: 'right' },
         openings: []
       },
       {
@@ -103,7 +111,7 @@ export function createSampleProject() {
         angleDeg: 135,
         layer: 'A-WALL-MEAS',
         note: '45度斜切角',
-        wall: null,
+        wall: { thicknessCm: 15.0, offsetSide: 'right' },
         openings: []
       },
       {
@@ -114,7 +122,7 @@ export function createSampleProject() {
         angleDeg: 180,
         layer: 'A-WALL-MEAS',
         note: '沙發背牆',
-        wall: null,
+        wall: { thicknessCm: 12.0, offsetSide: 'right' },
         openings: []
       },
       {
@@ -125,7 +133,7 @@ export function createSampleProject() {
         angleDeg: 270,
         layer: 'A-WALL-MEAS',
         note: '玄關側牆',
-        wall: null,
+        wall: { thicknessCm: 15.0, offsetSide: 'right' },
         openings: []
       }
     ],
@@ -217,10 +225,18 @@ export class MeasureStore {
 
   normalizeProject(p) {
     const base = createEmptyProject(p.name || '未命名空間');
+    const mergedSettings = {
+      ...base.settings,
+      ...(p.settings || {}),
+      defaultWall: {
+        ...base.settings.defaultWall,
+        ...((p.settings && p.settings.defaultWall) || {})
+      }
+    };
     return {
       ...base,
       ...p,
-      settings: { ...base.settings, ...(p.settings || {}) },
+      settings: mergedSettings,
       nodes: Array.isArray(p.nodes) ? p.nodes : [],
       segments: Array.isArray(p.segments) ? p.segments : [],
       checkLines: Array.isArray(p.checkLines) ? p.checkLines : [],
@@ -305,6 +321,30 @@ export class MeasureStore {
     this.notify();
   }
 
+  setDefaultWall({ thicknessCm, offsetSide }) {
+    const cur = this.project.settings.defaultWall || { thicknessCm: 15.0, offsetSide: 'right' };
+    const nextThickness = Number.isFinite(thicknessCm) ? Math.max(0, round1(thicknessCm)) : cur.thicknessCm;
+    const nextSide = offsetSide || cur.offsetSide || 'right';
+    this.project.settings.defaultWall = {
+      thicknessCm: nextThickness,
+      offsetSide: nextSide
+    };
+    this.saveToStorage();
+    this.notify();
+  }
+
+  applyWallToAll({ thicknessCm, offsetSide }) {
+    this.pushHistory();
+    const t = Number.isFinite(thicknessCm) ? Math.max(0, round1(thicknessCm)) : 0;
+    const side = offsetSide || 'right';
+    this.project.settings.defaultWall = { thicknessCm: t, offsetSide: side };
+    for (const seg of this.project.segments) {
+      seg.wall = t > 0 ? { thicknessCm: t, offsetSide: side } : null;
+    }
+    this.saveToStorage();
+    this.notify();
+  }
+
   setActiveNode(nodeId) {
     this.activeNodeId = nodeId;
     this.notify();
@@ -346,6 +386,12 @@ export class MeasureStore {
     }
 
     const actualAngle = radToDeg(Math.atan2(eNode.y - sNode.y, eNode.x - sNode.x));
+    const dw = p.settings.defaultWall;
+    const defaultWallObj =
+      dw && Number.isFinite(dw.thicknessCm) && dw.thicknessCm > 0
+        ? { thicknessCm: round1(dw.thicknessCm), offsetSide: dw.offsetSide || 'right' }
+        : null;
+
     const seg = {
       id: makeId('s'),
       startNodeId: sNode.id,
@@ -354,7 +400,7 @@ export class MeasureStore {
       angleDeg: actualAngle,
       layer: 'A-WALL-MEAS',
       note,
-      wall: null,
+      wall: defaultWallObj,
       openings: []
     };
     p.segments.push(seg);
@@ -369,8 +415,8 @@ export class MeasureStore {
     return { segment: seg, closureGapCm, closedToExisting: eNode.id === snapEndNodeId };
   }
 
-  // 修改既有線段尺寸（雙模式：shift_downstream / move_end_only）
-  updateSegment(segmentId, { lengthCm, mode = 'shift_downstream', note }) {
+  // 修改既有線段尺寸與牆厚（雙模式：shift_downstream / move_end_only）
+  updateSegment(segmentId, { lengthCm, mode = 'shift_downstream', note, wall }) {
     this.pushHistory();
     const p = this.project;
     const seg = p.segments.find((s) => s.id === segmentId);
@@ -378,6 +424,16 @@ export class MeasureStore {
 
     const result = resizeSegmentInProject(p, segmentId, lengthCm, mode);
     if (typeof note === 'string') seg.note = note.trim();
+    if (wall !== undefined) {
+      if (wall && Number.isFinite(wall.thicknessCm) && wall.thicknessCm > 0) {
+        seg.wall = {
+          thicknessCm: round1(wall.thicknessCm),
+          offsetSide: wall.offsetSide || 'right'
+        };
+      } else {
+        seg.wall = null;
+      }
+    }
     this.saveToStorage();
     this.notify();
     return result;

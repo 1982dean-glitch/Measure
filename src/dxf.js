@@ -6,6 +6,7 @@ import {
   getNodeMap,
   getSegmentEndpoints,
   evaluateCheckLine,
+  computeWallGeometries,
   computeProjectBounds
 } from './geometry.js';
 
@@ -112,6 +113,7 @@ export function generateDxf(project) {
   // LAYER 圖層表
   const layers = [
     { name: 'A-WALL-MEAS', color: 7, ltype: 'CONTINUOUS' },
+    { name: 'A-WALL', color: 1, ltype: 'CONTINUOUS' },
     { name: 'A-DIM', color: 2, ltype: 'CONTINUOUS' },
     { name: 'A-CHECK', color: 4, ltype: 'DASHED' },
     { name: 'A-NOTE', color: 8, ltype: 'CONTINUOUS' }
@@ -164,6 +166,25 @@ export function generateDxf(project) {
     out += pair(11, fmtCoord(placement.x));
     out += pair(21, fmtCoord(placement.y));
     out += pair(31, '0.000000');
+  }
+
+  // 1b. 實體牆厚雙線圖層（A-WALL，已自動處理 90°/45° 轉角斜接與端點封口）
+  const wallGeoms = computeWallGeometries(project, nodeMap);
+  const emitWallLine = (a, b) => {
+    out += pair(0, 'LINE');
+    out += pair(8, 'A-WALL');
+    out += pair(10, fmtCoord(a.x));
+    out += pair(20, fmtCoord(a.y));
+    out += pair(30, '0.000000');
+    out += pair(11, fmtCoord(b.x));
+    out += pair(21, fmtCoord(b.y));
+    out += pair(31, '0.000000');
+  };
+  for (const wg of wallGeoms) {
+    emitWallLine(wg.posStart, wg.posEnd);
+    emitWallLine(wg.negStart, wg.negEnd);
+    if (wg.capStart) emitWallLine(wg.posStart, wg.negStart);
+    if (wg.capEnd) emitWallLine(wg.posEnd, wg.negEnd);
   }
 
   // 2. 空間十字線／對角檢核線（A-CHECK，虛線 + 實測/圖面/誤差標示）

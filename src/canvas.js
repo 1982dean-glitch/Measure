@@ -15,6 +15,8 @@ import {
   findNearestCheckLine,
   evaluateCheckLine,
   snapCheckEndpoint,
+  getWallOffsetRange,
+  computeWallGeometries,
   computeProjectBounds,
   chooseGridStepCm
 } from './geometry.js';
@@ -540,7 +542,14 @@ export class MeasureCanvas {
       this.drawEmptyHint(ctx);
     }
 
-    // 4. 繪製已丈量牆線段
+    // 4. 繪製牆厚雙線體（含相鄰轉角自動斜接）
+    const wallGeoms = computeWallGeometries(project, nodeMap);
+    for (const wg of wallGeoms) {
+      const isSelected = wg.segment.id === this.store.selectedSegmentId;
+      this.drawWallThicknessBody(ctx, wg, isSelected);
+    }
+
+    // 4b. 繪製已丈量基準線與淨尺寸標籤
     for (const seg of project.segments) {
       const ep = getSegmentEndpoints(seg, nodeMap);
       if (!ep) continue;
@@ -726,11 +735,76 @@ export class MeasureCanvas {
     ctx.restore();
   }
 
+  drawWallThicknessBody(ctx, wg, isSelected) {
+    const pts = wg.polygon.map((p) => worldToScreen(p, this.view));
+    const ps = pts[0];
+    const pe = pts[1];
+    const ne = pts[2];
+    const ns = pts[3];
+
+    ctx.save();
+    // 牆體半透明填色
+    ctx.beginPath();
+    ctx.moveTo(ps.x, ps.y);
+    ctx.lineTo(pe.x, pe.y);
+    ctx.lineTo(ne.x, ne.y);
+    ctx.lineTo(ns.x, ns.y);
+    ctx.closePath();
+    ctx.fillStyle = isSelected ? 'rgba(251, 191, 36, 0.24)' : 'rgba(56, 189, 248, 0.16)';
+    ctx.fill();
+
+    // 牆體雙線輪廓（斜接處不畫內部截線，僅在自由端或 T 叉封口）
+    ctx.beginPath();
+    ctx.moveTo(ps.x, ps.y);
+    ctx.lineTo(pe.x, pe.y);
+    ctx.moveTo(ns.x, ns.y);
+    ctx.lineTo(ne.x, ne.y);
+    if (wg.capStart) {
+      ctx.moveTo(ps.x, ps.y);
+      ctx.lineTo(ns.x, ns.y);
+    }
+    if (wg.capEnd) {
+      ctx.moveTo(pe.x, pe.y);
+      ctx.lineTo(ne.x, ne.y);
+    }
+    ctx.lineWidth = isSelected ? 2 : 1.4;
+    ctx.strokeStyle = isSelected ? 'rgba(251, 191, 36, 0.9)' : 'rgba(125, 211, 252, 0.72)';
+    ctx.stroke();
+    ctx.restore();
+  }
+
   drawWallPreview(ctx, state) {
     const s1 = worldToScreen(state.startWorld, this.view);
     const s2 = worldToScreen(state.previewEndWorld, this.view);
 
     ctx.save();
+
+    // 若已設定全域預設牆厚，預覽時即顯示半透明牆厚帶，方便直覺辨識偏移方向
+    const dw = this.store.project.settings.defaultWall;
+    const range = getWallOffsetRange(dw);
+    if (range && state.previewLengthCm > 0.5) {
+      const dx = state.previewEndWorld.x - state.startWorld.x;
+      const dy = state.previewEndWorld.y - state.startWorld.y;
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = -dy / len;
+      const ny = dx / len;
+      const poly = [
+        { x: state.startWorld.x + nx * range.dPos, y: state.startWorld.y + ny * range.dPos },
+        { x: state.previewEndWorld.x + nx * range.dPos, y: state.previewEndWorld.y + ny * range.dPos },
+        { x: state.previewEndWorld.x + nx * range.dNeg, y: state.previewEndWorld.y + ny * range.dNeg },
+        { x: state.startWorld.x + nx * range.dNeg, y: state.startWorld.y + ny * range.dNeg }
+      ].map((p) => worldToScreen(p, this.view));
+
+      ctx.beginPath();
+      ctx.moveTo(poly[0].x, poly[0].y);
+      ctx.lineTo(poly[1].x, poly[1].y);
+      ctx.lineTo(poly[2].x, poly[2].y);
+      ctx.lineTo(poly[3].x, poly[3].y);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(251, 191, 36, 0.14)';
+      ctx.fill();
+    }
+
     ctx.beginPath();
     ctx.setLineDash([6, 5]);
     ctx.moveTo(s1.x, s1.y);

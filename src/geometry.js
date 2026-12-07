@@ -427,7 +427,124 @@ export function resizeSegmentInProject(project, segmentId, newLengthCm, mode = '
   };
 }
 
-// 計算整個圖面所有幾何物件（節點 + 檢核線）的世界座標邊界盒
+// 無限直線交點（p + t*d1 與 q + u*d2），平行時回傳 null
+function intersectLines(p, d1, q, d2) {
+  const denom = d1.x * d2.y - d1.y * d2.x;
+  if (Math.abs(denom) < 1e-6) return null;
+  const qpX = q.x - p.x;
+  const qpY = q.y - p.y;
+  const t = (qpX * d2.y - qpY * d2.x) / denom;
+  return { x: p.x + d1.x * t, y: p.y + d1.y * t };
+}
+
+// 依牆厚與偏移側回傳相對基準線左法向量的偏移距離（pos >= neg）
+export function getWallOffsetRange(wall) {
+  if (!wall || !Number.isFinite(wall.thicknessCm) || wall.thicknessCm <= 0) return null;
+  const t = wall.thicknessCm;
+  if (wall.offsetSide === 'left') return { dPos: t, dNeg: 0 };
+  if (wall.offsetSide === 'center') return { dPos: t / 2, dNeg: -t / 2 };
+  return { dPos: 0, dNeg: -t }; // 預設 right
+}
+
+/**
+ * 計算所有具備牆厚之線段的雙線牆幾何（含 90° / 45° 相鄰轉角自動斜接 Miter Join）
+ * 回傳陣列元素：{ segment, posStart, posEnd, negStart, negEnd, capStart, capEnd, polygon }
+ */
+export function computeWallGeometries(project, nodeMap = null) {
+  const nMap = nodeMap || getNodeMap(project);
+  const items = [];
+  const itemBySegId = new Map();
+  const nodeIncidents = new Map();
+
+  for (const seg of project.segments) {
+    const range = getWallOffsetRange(seg.wall);
+    if (!range) continue;
+    const ep = getSegmentEndpoints(seg, nMap);
+    if (!ep) continue;
+    const len = distance(ep.p1, ep.p2);
+    if (len < 1e-6) continue;
+
+    const ux = (ep.p2.x - ep.p1.x) / len;
+    const uy = (ep.p2.y - ep.p1.y) / len;
+    const nx = -uy; // 左法向量
+    const ny = ux;
+
+    const geom = {
+      segment: seg,
+      p1: ep.p1,
+      p2: ep.p2,
+      u: { x: ux, y: uy },
+      n: { x: nx, y: ny },
+      thickness: seg.wall.thicknessCm,
+      posStart: { x: ep.p1.x + nx * range.dPos, y: ep.p1.y + ny * range.dPos },
+      posEnd: { x: ep.p2.x + nx * range.dPos, y: ep.p2.y + ny * range.dPos },
+      negStart: { x: ep.p1.x + nx * range.dNeg, y: ep.p1.y + ny * range.dNeg },
+      negEnd: { x: ep.p2.x + nx * range.dNeg, y: ep.p2.y + ny * range.dNeg },
+      capStart: true,
+      capEnd: true
+    };
+    items.push(geom);
+    itemBySegId.set(seg.id, geom);
+
+    if (!nodeIncidents.has(seg.startNodeId)) nodeIncidents.set(seg.startNodeId, []);
+    if (!nodeIncidents.has(seg.endNodeId)) nodeIncidents.set(seg.endNodeId, []);
+    nodeIncidents.get(seg.startNodeId).push({ geom, atStart: true });
+    nodeIncidents.get(seg.endNodeId).push({ geom, atStart: false });
+  }
+
+  // 在「恰好兩條有牆厚牆段相接」的轉角節點執行自動斜接
+  for (const [nodeId, list] of nodeIncidents.entries()) {
+    if (list.length !== 2) continue;
+    const node = nMap.get(nodeId);
+    if (!node) continue;
+
+    const [a, b] = list;
+    const outDirA = a.atStart ? a.geom.u : { x: -a.geom.u.x, y: -a.geom.u.y };
+    const outDirB = b.atStart ? b.geom.u : { x: -b.geom.u.x, y: -b.geom.u.y };
+
+    // 面向節點往外看時的左右邊界起點
+    const leftPtA = a.atStart ? a.geom.posStart : a.geom.negEnd;
+    const rightPtA = a.atStart ? a.geom.negStart : a.geom.posEnd;
+    const leftPtB = b.atStart ? b.geom.posStart : b.geom.negEnd;
+    const rightPtB = b.atStart ? b.geom.negStart : b.geom.posEnd;
+
+    const miterLimit = Math.max(a.geom.thickness, b.geom.thickness) * 3.5;
+
+    // A 的左緣對接 B 的右緣
+    const hitLR = intersectLines(leftPtA, outDirA, rightPtB, outDirB);
+    // A 的右緣對接 B 的左緣
+    const hitRL = intersectLines(rightPtA, outDirA, leftPtB, outDirB);
+
+    if (hitLR && hitRL && distance(node, hitLR) <= miterLimit && distance(node, hitRL) <= miterLimit) {
+      if (a.atStart) {
+        a.geom.posStart = hitLR;
+        a.geom.negStart = hitRL;
+        a.geom.capStart = false;
+      } else {
+        a.geom.negEnd = hitLR;
+        a.geom.posEnd = hitRL;
+        a.geom.capEnd = false;
+      }
+
+      if (b.atStart) {
+        b.geom.negStart = hitLR;
+        b.geom.posStart = hitRL;
+        b.geom.capStart = false;
+      } else {
+        b.geom.posEnd = hitLR;
+        b.geom.negEnd = hitRL;
+        b.geom.capEnd = false;
+      }
+    }
+  }
+
+  return items.map((g) => ({
+    ...g,
+    polygon: [g.posStart, g.posEnd, g.negEnd, g.negStart]
+  }));
+}
+
+// 計算整個圖面所有幾何物件（節點 + 牆厚外框 + 檢核線）的世界座標邊界盒
 export function computeProjectBounds(project) {
   let minX = Infinity;
   let minY = Infinity;
@@ -441,6 +558,14 @@ export function computeProjectBounds(project) {
     maxY = Math.max(maxY, n.y);
   }
   const nodeMap = getNodeMap(project);
+  for (const wg of computeWallGeometries(project, nodeMap)) {
+    for (const pt of wg.polygon) {
+      minX = Math.min(minX, pt.x);
+      minY = Math.min(minY, pt.y);
+      maxX = Math.max(maxX, pt.x);
+      maxY = Math.max(maxY, pt.y);
+    }
+  }
   for (const cl of project.checkLines || []) {
     const p1 = resolveAnchor(cl.start, project, nodeMap);
     const p2 = resolveAnchor(cl.end, project, nodeMap);
