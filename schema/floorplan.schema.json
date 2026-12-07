@@ -223,11 +223,12 @@
       "properties": {
         "ceilingBase": {
           "type": "object",
-          "description": "空間基準高程（SH = 樓板淨高，CH = 天花淨高）",
+          "description": "空間基準高程（SH = 樓板淨高，CH = 天花淨高，FL = 地板相對高程 ±0.0）",
           "properties": {
             "mode": { "type": "string", "enum": ["sh", "ch"], "default": "sh" },
             "heightCm": { "type": ["number", "null"], "default": null },
-            "slabHeightCm": { "type": ["number", "null"], "default": null }
+            "slabHeightCm": { "type": ["number", "null"], "default": null },
+            "floorLevelCm": { "type": "number", "default": 0 }
           }
         },
         "furniture": {

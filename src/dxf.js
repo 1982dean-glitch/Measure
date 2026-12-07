@@ -271,23 +271,33 @@ export function generateDxf(project) {
     out += pair(31, '0.000000');
   });
 
-  // 3. 空間天花／樓板高程（A-CLNG：全室 SH/CH 基準高程＋局部落差矩形區）
+  // 3. 空間天花／樓板／地板高程（A-CLNG：全室 SH/CH/FL 基準高程＋局部落差矩形區）
   const cBase = project.extensions && project.extensions.ceilingBase;
-  if (cBase && Number.isFinite(cBase.heightCm) && cBase.heightCm > 0) {
+  const hasCeilingH = Boolean(cBase && Number.isFinite(cBase.heightCm) && cBase.heightCm > 0);
+  const floorVal = cBase && Number.isFinite(cBase.floorLevelCm) ? cBase.floorLevelCm : 0;
+  const hasNonZeroFloor = Math.abs(floorVal) >= 0.05;
+
+  if (hasCeilingH || hasNonZeroFloor) {
     const cx = (bounds.minX + bounds.maxX) / 2;
     const cy = (bounds.minY + bounds.maxY) / 2;
-    const code = cBase.mode === 'ch' ? 'CH' : 'SH';
-    let baseText = `${code}:+${formatCm(cBase.heightCm)}`;
-    if (cBase.mode === 'ch' && Number.isFinite(cBase.slabHeightCm) && cBase.slabHeightCm > 0) {
-      baseText += ` SH:+${formatCm(cBase.slabHeightCm)}`;
+    const parts = [];
+    if (hasCeilingH) {
+      const code = cBase.mode === 'ch' ? 'CH' : 'SH';
+      parts.push(`${code}:+${formatCm(cBase.heightCm)}`);
+      if (cBase.mode === 'ch' && Number.isFinite(cBase.slabHeightCm) && cBase.slabHeightCm > 0) {
+        parts.push(`SH:+${formatCm(cBase.slabHeightCm)}`);
+      }
     }
+    const flStr = Math.abs(floorVal) < 0.05 ? '+/-0.0' : formatSignedCm(floorVal);
+    parts.push(`FL:${flStr}`);
+
     out += pair(0, 'TEXT');
     out += pair(8, 'A-CLNG');
     out += pair(10, fmtCoord(cx));
     out += pair(20, fmtCoord(cy));
     out += pair(30, '0.000000');
     out += pair(40, fmtCoord(textHeight * 1.05));
-    out += pair(1, baseText);
+    out += pair(1, parts.join(' '));
     out += pair(50, '0.000000');
     out += pair(72, 1);
     out += pair(73, 2);
@@ -322,14 +332,21 @@ export function generateDxf(project) {
 
     const zcx = (x1 + x2) / 2;
     const zcy = (y1 + y2) / 2;
-    const code = z.kind === 'sh' ? 'SH' : 'CH';
+    let zoneTag;
+    if (z.kind === 'fl') {
+      const flStr = Math.abs(z.heightCm) < 0.05 ? '+/-0.0' : formatSignedCm(z.heightCm);
+      zoneTag = `FLG-${idx + 1} FL:${flStr}`;
+    } else {
+      const code = z.kind === 'sh' ? 'SH' : 'CH';
+      zoneTag = `CLG-${idx + 1} ${code}:+${formatCm(z.heightCm)}`;
+    }
     out += pair(0, 'TEXT');
     out += pair(8, 'A-CLNG');
     out += pair(10, fmtCoord(zcx));
     out += pair(20, fmtCoord(zcy));
     out += pair(30, '0.000000');
     out += pair(40, fmtCoord(textHeight * 0.85));
-    out += pair(1, `CLG-${idx + 1} ${code}:+${formatCm(z.heightCm)}`);
+    out += pair(1, zoneTag);
     out += pair(50, '0.000000');
     out += pair(72, 1);
     out += pair(73, 2);

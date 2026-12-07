@@ -1,5 +1,5 @@
 // 台灣現場丈量口語數字解析器與瀏覽器語音辨識（Web Speech API）封裝
-import { round1 } from './geometry.js';
+import { round1, evaluateMathExpression } from './geometry.js';
 
 const DIGIT_MAP = {
   '0': 0, '1': 1, '2': 2, '3': 3, '4': 4, '5': 5, '6': 6, '7': 7, '8': 8, '9': 9,
@@ -111,17 +111,75 @@ function parsePureNumber(raw) {
   return intPart + decPart;
 }
 
+// 解析單一丈量數字項目（支援負號、米/公尺、毫米/mm、公分/cm 與中文口語）
+function parseSingleTermCm(rawText) {
+  if (!rawText) return null;
+  let text = rawText.trim();
+  if (!text) return null;
+
+  let sign = 1;
+  if (/^(?:負|负|-|－)/.test(text)) {
+    sign = -1;
+    text = text.replace(/^(?:負|负|-|－)/, '').trim();
+  } else if (/^(?:正|\+|＋)/.test(text)) {
+    text = text.replace(/^(?:正|\+|＋)/, '').trim();
+  }
+  if (!text) return null;
+
+  // 1. 處理「X米Y / X公尺Y」口語格式（例：兩米八=280、一米二五=125、一米零五=105、兩米半=250）
+  const meterSplit = text.match(/^(.+?)(?:公尺|米|m)(.+)?$/i);
+  if (meterSplit && !/^(mm|cm)$/i.test(text)) {
+    const beforeUnit = meterSplit[1];
+    const afterUnit = meterSplit[2] || '';
+    const isCmOrMm = /[cCmM]$/.test(beforeUnit);
+
+    if (!isCmOrMm) {
+      if (afterUnit === '半') {
+        const mVal = parsePureNumber(beforeUnit);
+        if (mVal !== null) return round1(sign * (mVal + 0.5) * 100);
+      }
+
+      const mVal = parsePureNumber(beforeUnit);
+      if (mVal !== null) {
+        if (!afterUnit) return round1(sign * mVal * 100);
+        const afterClean = afterUnit.replace(/(公分|厘米|cm)$/i, '');
+        if (/^[十拾百佰]/.test(afterClean) || /[十拾]/.test(afterClean)) {
+          const extraCm = parsePureNumber(afterClean);
+          if (extraCm !== null) return round1(sign * (mVal * 100 + extraCm));
+        } else {
+          const frac = parseDecimalPart(afterClean);
+          if (frac !== null) return round1(sign * (mVal + frac) * 100);
+        }
+      }
+    }
+  }
+
+  // 2. 處理毫米 / 公釐 / mm（自動除以 10 轉 cm）
+  const mmMatch = text.match(/^(.+?)(?:毫米|公釐|公厘|mm)$/i);
+  if (mmMatch) {
+    const mmVal = parsePureNumber(mmMatch[1]);
+    if (mmVal !== null) return round1(sign * (mmVal / 10));
+  }
+
+  // 3. 處理公分 / 厘米 / cm 或純數值
+  const cmText = text.replace(/(公分|厘米|cm)$/i, '');
+  const cmVal = parsePureNumber(cmText);
+  if (cmVal !== null) return round1(sign * cmVal);
+
+  return null;
+}
+
+function formatExprNumber(n) {
+  return Number.isInteger(n) ? String(n) : String(round1(n));
+}
+
 /**
- * 解析台灣現場丈量口語文字為公分數值（cm，精度 0.0）
- * 範例：
- *  - "三百二十五點五" -> 325.5
- *  - "三二五點五" / "325.5公分" -> 325.5
- *  - "兩米八" / "二公尺八" -> 280.0
- *  - "一米二五" / "1.25米" -> 125.0
- *  - "一米零五" -> 105.0
- *  - "一百五" -> 150.0
- *  - "3250毫米" / "3250mm" -> 325.0
- *  - "三百二十五點五確認" -> { value: 325.5, autoConfirm: true }
+ * 解析台灣現場丈量口語文字為公分數值或連續四則運算式（cm，精度 0.0）
+ * 支援單值與連加減乘除，例如：
+ *  - "100+25+36" / "一百加二十五加三十六" -> value: 161.0, expression: "100+25+36"
+ *  - "350-25-36" / "三百五減二十五減三十六" -> value: 289.0, expression: "350-25-36"
+ *  - "兩米八加五十" -> value: 330.0, expression: "280+50"
+ *  - "負三點五" -> value: -3.5, expression: "-3.5"
  */
 export function parseSpokenCm(transcript) {
   if (!transcript || typeof transcript !== 'string') return null;
@@ -137,73 +195,84 @@ export function parseSpokenCm(transcript) {
   // 去除常見語助詞、空白、標點
   text = text
     .replace(/[\s,，、!！?？~～]/g, '')
-    .replace(/^(大概|大約|約|長度|尺寸|寬度|高度|淨距|是|為|改成|改為)/, '')
+    .replace(/^(大概|大約|約|長度|尺寸|寬度|高度|淨距|地板|高程|是|為|改成|改為)/, '')
     .trim();
 
   if (!text) return null;
 
-  // 1. 處理「X米Y / X公尺Y」口語格式（例：兩米八=280、一米二五=125、一米零五=105、兩米半=250）
-  const meterSplit = text.match(/^(.+?)(?:公尺|米|m)(.+)?$/i);
-  if (meterSplit && !/^(mm|cm)$/i.test(text)) {
-    // 排除 cm / mm 被誤判（上面 regex 只會抓公尺/米/m，但需確認不是 cm/mm 結尾）
-    const beforeUnit = meterSplit[1];
-    const afterUnit = meterSplit[2] || '';
-    const isCmOrMm = /[cCmM]$/.test(beforeUnit);
+  // 將口語運算詞轉換為標準算術符號
+  const exprNormalized = text
+    .replace(/(加上|再加|加|＋)/g, '+')
+    .replace(/(減去|減掉|扣掉|減|扣|－|−)/g, '-')
+    .replace(/(乘以|乘上|乘|×)/g, '*')
+    .replace(/(除以|除|÷)/g, '/');
 
-    if (!isCmOrMm) {
-      // 「兩米半」特例
-      if (afterUnit === '半') {
-        const mVal = parsePureNumber(beforeUnit);
-        if (mVal !== null) {
-          return { value: round1((mVal + 0.5) * 100), autoConfirm, raw: transcript };
-        }
-      }
+  // 檢查是否包含中置運算子（排除開頭的負號）
+  const hasBinaryOp = /[+\-*/]/.test(exprNormalized.slice(1));
+  if (hasBinaryOp) {
+    const parts = exprNormalized.split(/([+\-*/])/);
+    let exprStr = '';
+    let expectTerm = true;
+    let pendingSign = '';
+    let valid = true;
 
-      const mVal = parsePureNumber(beforeUnit);
-      if (mVal !== null) {
-        if (!afterUnit) {
-          return { value: round1(mVal * 100), autoConfirm, raw: transcript };
+    for (const part of parts) {
+      if (part === '') continue;
+      if (expectTerm) {
+        if ((part === '-' || part === '+') && !pendingSign) {
+          pendingSign = part === '-' ? '-' : '';
+          continue;
         }
-        // 後面帶小數公分口語：一米二 -> 120、一米二五 -> 125、一米零五 -> 105、一米三十五 -> 135
-        const afterClean = afterUnit.replace(/(公分|厘米|cm)$/i, '');
-        if (/^[十拾百佰]/.test(afterClean) || /[十拾]/.test(afterClean)) {
-          const extraCm = parsePureNumber(afterClean);
-          if (extraCm !== null) {
-            return { value: round1(mVal * 100 + extraCm), autoConfirm, raw: transcript };
-          }
+        const val = parseSingleTermCm(pendingSign + part);
+        if (val === null) {
+          valid = false;
+          break;
+        }
+        exprStr += formatExprNumber(val);
+        pendingSign = '';
+        expectTerm = false;
+      } else {
+        if (part === '+' || part === '-' || part === '*' || part === '/') {
+          exprStr += part;
+          expectTerm = true;
         } else {
-          // 「兩米八」-> 2.8m = 280cm、「一米二五」-> 1.25m = 125cm、「一米零五」-> 1.05m = 105cm
-          const frac = parseDecimalPart(afterClean);
-          if (frac !== null) {
-            return { value: round1((mVal + frac) * 100), autoConfirm, raw: transcript };
-          }
+          valid = false;
+          break;
         }
+      }
+    }
+
+    if (valid && !expectTerm) {
+      const evaluated = evaluateMathExpression(exprStr);
+      if (evaluated) {
+        return {
+          value: evaluated.value,
+          expression: exprStr,
+          autoConfirm,
+          raw: transcript
+        };
       }
     }
   }
 
-  // 2. 處理毫米 / 公釐 / mm（自動除以 10 轉 cm）
-  const mmMatch = text.match(/^(.+?)(?:毫米|公釐|公厘|mm)$/i);
-  if (mmMatch) {
-    const mmVal = parsePureNumber(mmMatch[1]);
-    if (mmVal !== null) {
-      return { value: round1(mmVal / 10), autoConfirm, raw: transcript };
-    }
+  // 單一數值解析
+  const singleVal = parseSingleTermCm(text);
+  if (singleVal !== null) {
+    return {
+      value: singleVal,
+      expression: formatExprNumber(singleVal),
+      autoConfirm,
+      raw: transcript
+    };
   }
 
-  // 3. 處理公分 / 厘米 / cm 或純數值
-  const cmText = text.replace(/(公分|厘米|cm)$/i, '');
-  const cmVal = parsePureNumber(cmText);
-  if (cmVal !== null) {
-    return { value: round1(cmVal), autoConfirm, raw: transcript };
-  }
-
-  // 4. 容錯：若句子裡混了其他字，抓取最後一段阿拉伯數字（如 "這面牆 325.5"）
-  const fallbackNum = text.match(/(\d+(?:\.\d+)?)/g);
+  // 容錯：若句子裡混了其他字，抓取最後一段阿拉伯數字（如 "這面牆 325.5"）
+  const fallbackNum = text.match(/(-?\d+(?:\.\d+)?)/g);
   if (fallbackNum && fallbackNum.length > 0) {
     const val = parseFloat(fallbackNum[fallbackNum.length - 1]);
     if (Number.isFinite(val)) {
-      return { value: round1(val), autoConfirm, raw: transcript };
+      const r = round1(val);
+      return { value: r, expression: formatExprNumber(r), autoConfirm, raw: transcript };
     }
   }
 

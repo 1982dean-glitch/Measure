@@ -10,6 +10,8 @@ import {
   syncCheckLines,
   syncBeams,
   getSlabHeightCm,
+  getFloorLevelCm,
+  evaluateMathExpression,
   detectWallCrossing
 } from './geometry.js';
 import { MeasureStore } from './state.js';
@@ -155,6 +157,8 @@ class MeasureApp {
       btnCloseCeilingBase: document.getElementById('btnCloseCeilingBase'),
       ceilingBaseModeGroup: document.getElementById('ceilingBaseModeGroup'),
       ceilingBaseMainLabel: document.getElementById('ceilingBaseMainLabel'),
+      ceilingBaseFloorInput: document.getElementById('ceilingBaseFloorInput'),
+      floorLevelPresets: document.getElementById('floorLevelPresets'),
       ceilingBaseHeightInput: document.getElementById('ceilingBaseHeightInput'),
       ceilingBaseSlabField: document.getElementById('ceilingBaseSlabField'),
       ceilingBaseSlabInput: document.getElementById('ceilingBaseSlabInput'),
@@ -169,6 +173,7 @@ class MeasureApp {
       voiceDictationInput: document.getElementById('voiceDictationInput'),
       btnVoiceAuto: document.getElementById('btnVoiceAuto'),
       voiceStatus: document.getElementById('voiceStatus'),
+      keypadExprPreview: document.getElementById('keypadExprPreview'),
       keypadValue: document.getElementById('keypadValue'),
       btnKeypadDelete: document.getElementById('btnKeypadDelete'),
       btnKeypadZeroPad: document.getElementById('btnKeypadZeroPad'),
@@ -368,6 +373,13 @@ class MeasureApp {
       });
     });
     this.el.ceilingBaseHeightInput.addEventListener('input', () => this.syncCeilingPresetHighlight());
+    this.el.floorLevelPresets.querySelectorAll('.wall-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.el.ceilingBaseFloorInput.value = btn.dataset.fl;
+        this.syncFloorPresetHighlight();
+      });
+    });
+    this.el.ceilingBaseFloorInput.addEventListener('input', () => this.syncFloorPresetHighlight());
     this.el.btnSaveCeilingBase.addEventListener('click', () => this.saveCeilingBaseModal());
     this.el.btnStartCeilingZone.addEventListener('click', () => {
       this.el.ceilingBaseModal.classList.add('hidden');
@@ -403,6 +415,7 @@ class MeasureApp {
         if (!this.zoneDraftMeta) return;
         this.zoneDraftMeta.kind = btn.dataset.kind;
         this.renderZoneKindUi();
+        this.renderKeypadValue();
       });
     });
 
@@ -650,6 +663,12 @@ class MeasureApp {
       } else if (e.key === '.') {
         e.preventDefault();
         this.handleKeyInput('.');
+      } else if (e.key === '+' || e.key === '-' || e.key === '*' || e.key === '/') {
+        e.preventDefault();
+        this.handleKeyInput(e.key);
+      } else if (e.key === '=') {
+        e.preventDefault();
+        this.handleKeyInput('=');
       } else if (e.key === 'Backspace') {
         e.preventDefault();
         this.handleKeyInput('backspace');
@@ -790,10 +809,16 @@ class MeasureApp {
     this.el.beamCountBadge.classList.toggle('hidden', beams.length === 0);
 
     const cBase = p.extensions && p.extensions.ceilingBase;
-    if (cBase && Number.isFinite(cBase.heightCm) && cBase.heightCm > 0) {
+    const flCm = getFloorLevelCm(p);
+    const hasH = Boolean(cBase && Number.isFinite(cBase.heightCm) && cBase.heightCm > 0);
+    if (hasH) {
       const code = cBase.mode === 'ch' ? 'CH' : 'SH';
       const valStr = Number.isInteger(cBase.heightCm) ? String(cBase.heightCm) : formatCm(cBase.heightCm);
-      this.el.btnCeilingBase.textContent = `${code} ${valStr}`;
+      const flTag = Math.abs(flCm) >= 0.05 ? ` FL${formatSignedCm(flCm)}` : '';
+      this.el.btnCeilingBase.textContent = `${code} ${valStr}${flTag}`;
+      this.el.btnCeilingBase.classList.add('active');
+    } else if (Math.abs(flCm) >= 0.05) {
+      this.el.btnCeilingBase.textContent = `FL ${formatSignedCm(flCm)}`;
       this.el.btnCeilingBase.classList.add('active');
     } else {
       this.el.btnCeilingBase.textContent = '高程 未設';
@@ -908,7 +933,7 @@ class MeasureApp {
     this.el.noteRow.classList.remove('hidden');
     this.el.itemNoteInput.value = seg.note || '';
     this.el.btnKeypadDelete.classList.remove('hidden');
-    this.el.btnKeypadZeroPad.classList.add('hidden');
+    this.el.btnKeypadZeroPad.classList.remove('hidden');
 
     this.updateResizeModeUi();
     this.renderSegWallDraft();
@@ -917,203 +942,6 @@ class MeasureApp {
     this.el.keypadModal.classList.remove('hidden');
     if (this.pushBackGuard) this.pushBackGuard();
     this.prepareVoiceOnOpen(false);
-  }
-
-  // ==================== 空間高程 (SH / CH)、局部落差矩形與外露梁 ====================
-
-  openCeilingBaseModal() {
-    const p = this.store.project;
-    const base = (p.extensions && p.extensions.ceilingBase) || { mode: 'sh', heightCm: null, slabHeightCm: null };
-    this.ceilingBaseDraft = {
-      mode: base.mode === 'ch' ? 'ch' : 'sh'
-    };
-    this.el.ceilingBaseHeightInput.value = Number.isFinite(base.heightCm) && base.heightCm > 0 ? String(base.heightCm) : '';
-    this.el.ceilingBaseSlabInput.value = Number.isFinite(base.slabHeightCm) && base.slabHeightCm > 0 ? String(base.slabHeightCm) : '';
-    this.renderCeilingBaseModalUi();
-    this.renderCeilingZoneChips();
-    this.el.ceilingBaseModal.classList.remove('hidden');
-    if (this.pushBackGuard) this.pushBackGuard();
-  }
-
-  renderCeilingBaseModalUi() {
-    const isCh = this.ceilingBaseDraft.mode === 'ch';
-    this.el.ceilingBaseModeGroup.querySelectorAll('.seg-btn').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.mode === this.ceilingBaseDraft.mode);
-    });
-    this.el.ceilingBaseMainLabel.textContent = isCh ? '天花淨高 CH (cm)' : '樓板淨高 SH (cm)';
-    this.el.ceilingBaseSlabField.classList.toggle('hidden', !isCh);
-    this.syncCeilingPresetHighlight();
-  }
-
-  syncCeilingPresetHighlight() {
-    const cur = parseFloat(this.el.ceilingBaseHeightInput.value);
-    this.el.ceilingHeightPresets.querySelectorAll('.wall-chip').forEach((btn) => {
-      const h = parseFloat(btn.dataset.h);
-      btn.classList.toggle('active', Number.isFinite(cur) && Math.abs(cur - h) < 0.05);
-    });
-  }
-
-  saveCeilingBaseModal() {
-    const hVal = parseFloat(this.el.ceilingBaseHeightInput.value);
-    const sVal = parseFloat(this.el.ceilingBaseSlabInput.value);
-    const heightCm = Number.isFinite(hVal) && hVal > 0 ? round1(hVal) : null;
-    const slabHeightCm = Number.isFinite(sVal) && sVal > 0 ? round1(sVal) : null;
-    this.store.setCeilingBase({
-      mode: this.ceilingBaseDraft.mode,
-      heightCm,
-      slabHeightCm
-    });
-    this.el.ceilingBaseModal.classList.add('hidden');
-    if (heightCm) {
-      const code = this.ceilingBaseDraft.mode === 'ch' ? 'CH' : 'SH';
-      this.showToast(`已儲存全室高程：${code} ${formatCm(heightCm)} cm`);
-    } else {
-      this.showToast('已清除全室高程設定');
-    }
-  }
-
-  renderCeilingZoneChips() {
-    const zones = (this.store.project.extensions && this.store.project.extensions.ceilings) || [];
-    this.el.ceilingZoneList.innerHTML = '';
-    if (zones.length === 0) {
-      this.el.ceilingZoneList.innerHTML = '<span class="opening-empty-hint">尚未建立局部高低差區域</span>';
-      return;
-    }
-    for (const z of zones) {
-      const chip = document.createElement('button');
-      chip.type = 'button';
-      chip.className = 'opening-chip kind-window';
-      const code = z.kind === 'sh' ? 'SH' : 'CH';
-      chip.textContent = `${z.label} · ${code} ${formatCm(z.heightCm)} (${formatCm(z.widthCm)}×${formatCm(z.depthCm)})`;
-      chip.addEventListener('click', () => {
-        this.el.ceilingBaseModal.classList.add('hidden');
-        this.openKeypadForEditCeilingZone(z);
-      });
-      this.el.ceilingZoneList.appendChild(chip);
-    }
-  }
-
-  openKeypadForNewBeam(draft) {
-    const nextIdx = ((this.store.project.extensions && this.store.project.extensions.beams) || []).length + 1;
-    this.keypadCtx = { kind: 'new-beam', draft };
-    this.keypadBuffer = '';
-    this.keypadFreshReplace = false;
-    this.beamDraftMeta = { widthCm: 0, offsetSide: 'center' };
-
-    this.el.keypadTitle.textContent = '輸入外露梁底淨高';
-    this.el.keypadSubtitle.textContent = `地板量到梁底 (cm，精度 0.0) · 梁長約 ${formatCm(draft.lengthCm)} cm`;
-    this.hideKeypadMetaBoxes();
-    this.el.beamMetaBox.classList.remove('hidden');
-    this.el.noteRow.classList.remove('hidden');
-    this.el.beamLabelInput.value = `B${nextIdx}`;
-    this.el.itemNoteInput.value = '';
-    this.el.btnKeypadDelete.classList.add('hidden');
-    this.el.btnKeypadZeroPad.classList.remove('hidden');
-
-    this.renderBeamDraftUi();
-    this.renderKeypadValue();
-    this.el.keypadModal.classList.remove('hidden');
-    if (this.pushBackGuard) this.pushBackGuard();
-    this.prepareVoiceOnOpen(true);
-  }
-
-  openKeypadForEditBeam(bm) {
-    this.keypadCtx = { kind: 'edit-beam', beamId: bm.id };
-    this.keypadBuffer = formatCm(bm.bottomHeightCm);
-    this.keypadFreshReplace = true;
-    this.beamDraftMeta = {
-      widthCm: Number.isFinite(bm.widthCm) ? bm.widthCm : 0,
-      offsetSide: bm.offsetSide || 'center'
-    };
-
-    this.el.keypadTitle.textContent = '編輯外露梁';
-    this.el.keypadSubtitle.textContent = `修改地板到梁底淨高 (cm) 或選填梁寬`;
-    this.hideKeypadMetaBoxes();
-    this.el.beamMetaBox.classList.remove('hidden');
-    this.el.noteRow.classList.remove('hidden');
-    this.el.beamLabelInput.value = bm.label || '';
-    this.el.itemNoteInput.value = bm.note || '';
-    this.el.btnKeypadDelete.classList.remove('hidden');
-    this.el.btnKeypadZeroPad.classList.add('hidden');
-
-    this.renderBeamDraftUi();
-    this.renderKeypadValue();
-    this.el.keypadModal.classList.remove('hidden');
-    if (this.pushBackGuard) this.pushBackGuard();
-    this.prepareVoiceOnOpen(false);
-  }
-
-  renderBeamDraftUi(skipInputSync = false) {
-    if (!this.beamDraftMeta) return;
-    const { widthCm, offsetSide } = this.beamDraftMeta;
-    this.el.beamWidthPresetGroup.querySelectorAll('.wall-chip').forEach((btn) => {
-      const v = parseFloat(btn.dataset.bw);
-      btn.classList.toggle('active', Math.abs(v - widthCm) < 0.05);
-    });
-    if (!skipInputSync) {
-      const isPreset = [0, 30, 40, 50].some((p) => Math.abs(p - widthCm) < 0.05);
-      this.el.beamWidthCustomInput.value = !isPreset && widthCm > 0 ? String(round1(widthCm)) : '';
-    }
-    this.el.beamSideGroup.classList.toggle('disabled', widthCm <= 0);
-    this.el.beamSideGroup.querySelectorAll('.side-chip').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.side === offsetSide);
-    });
-  }
-
-  openKeypadForNewCeilingZone(rect) {
-    const nextIdx = ((this.store.project.extensions && this.store.project.extensions.ceilings) || []).length + 1;
-    this.keypadCtx = { kind: 'new-zone', rect };
-    this.keypadBuffer = '';
-    this.keypadFreshReplace = false;
-    this.zoneDraftMeta = { kind: 'ch' };
-
-    this.el.keypadTitle.textContent = '輸入局部落差高度';
-    this.el.keypadSubtitle.textContent = `框選範圍 ${formatCm(rect.widthCm)} × ${formatCm(rect.depthCm)} cm（可於下方微調）`;
-    this.hideKeypadMetaBoxes();
-    this.el.ceilingZoneMetaBox.classList.remove('hidden');
-    this.el.noteRow.classList.add('hidden');
-    this.el.zoneWidthInput.value = String(round1(rect.widthCm));
-    this.el.zoneDepthInput.value = String(round1(rect.depthCm));
-    this.el.zoneLabelInput.value = `落差-${nextIdx}`;
-    this.el.btnKeypadDelete.classList.add('hidden');
-    this.el.btnKeypadZeroPad.classList.remove('hidden');
-
-    this.renderZoneKindUi();
-    this.renderKeypadValue();
-    this.el.keypadModal.classList.remove('hidden');
-    if (this.pushBackGuard) this.pushBackGuard();
-    this.prepareVoiceOnOpen(true);
-  }
-
-  openKeypadForEditCeilingZone(zone) {
-    this.keypadCtx = { kind: 'edit-zone', zoneId: zone.id };
-    this.keypadBuffer = formatCm(zone.heightCm);
-    this.keypadFreshReplace = true;
-    this.zoneDraftMeta = { kind: zone.kind === 'sh' ? 'sh' : 'ch' };
-
-    this.el.keypadTitle.textContent = '編輯局部天花落差';
-    this.el.keypadSubtitle.textContent = `修改該區高度、尺寸或標籤`;
-    this.hideKeypadMetaBoxes();
-    this.el.ceilingZoneMetaBox.classList.remove('hidden');
-    this.el.noteRow.classList.add('hidden');
-    this.el.zoneWidthInput.value = String(round1(zone.widthCm));
-    this.el.zoneDepthInput.value = String(round1(zone.depthCm));
-    this.el.zoneLabelInput.value = zone.label || '';
-    this.el.btnKeypadDelete.classList.remove('hidden');
-    this.el.btnKeypadZeroPad.classList.add('hidden');
-
-    this.renderZoneKindUi();
-    this.renderKeypadValue();
-    this.el.keypadModal.classList.remove('hidden');
-    if (this.pushBackGuard) this.pushBackGuard();
-    this.prepareVoiceOnOpen(false);
-  }
-
-  renderZoneKindUi() {
-    if (!this.zoneDraftMeta) return;
-    this.el.zoneKindGroup.querySelectorAll('.seg-btn').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.kind === this.zoneDraftMeta.kind);
-    });
   }
 
   hideKeypadMetaBoxes() {
@@ -1423,7 +1251,7 @@ class MeasureApp {
     this.el.checkLabelInput.value = cl.label || '';
     this.el.itemNoteInput.value = cl.note || '';
     this.el.btnKeypadDelete.classList.remove('hidden');
-    this.el.btnKeypadZeroPad.classList.add('hidden');
+    this.el.btnKeypadZeroPad.classList.remove('hidden');
 
     this.renderKeypadValue();
     this.el.keypadModal.classList.remove('hidden');
@@ -1431,14 +1259,21 @@ class MeasureApp {
     this.prepareVoiceOnOpen(false);
   }
 
-  // ==================== 空間高程 (SH / CH)、局部落差矩形與外露梁 ====================
+  // ==================== 空間高程 (SH / CH / FL)、局部落差矩形與外露梁 ====================
 
   openCeilingBaseModal() {
     const p = this.store.project;
-    const base = (p.extensions && p.extensions.ceilingBase) || { mode: 'sh', heightCm: null, slabHeightCm: null };
+    const base = (p.extensions && p.extensions.ceilingBase) || {
+      mode: 'sh',
+      heightCm: null,
+      slabHeightCm: null,
+      floorLevelCm: 0
+    };
     this.ceilingBaseDraft = {
       mode: base.mode === 'ch' ? 'ch' : 'sh'
     };
+    const flCm = Number.isFinite(base.floorLevelCm) ? round1(base.floorLevelCm) : 0;
+    this.el.ceilingBaseFloorInput.value = flCm === 0 ? '0' : String(flCm);
     this.el.ceilingBaseHeightInput.value = Number.isFinite(base.heightCm) && base.heightCm > 0 ? String(base.heightCm) : '';
     this.el.ceilingBaseSlabInput.value = Number.isFinite(base.slabHeightCm) && base.slabHeightCm > 0 ? String(base.slabHeightCm) : '';
     this.renderCeilingBaseModalUi();
@@ -1455,6 +1290,7 @@ class MeasureApp {
     this.el.ceilingBaseMainLabel.textContent = isCh ? '天花淨高 CH (cm)' : '樓板淨高 SH (cm)';
     this.el.ceilingBaseSlabField.classList.toggle('hidden', !isCh);
     this.syncCeilingPresetHighlight();
+    this.syncFloorPresetHighlight();
   }
 
   syncCeilingPresetHighlight() {
@@ -1465,7 +1301,18 @@ class MeasureApp {
     });
   }
 
+  syncFloorPresetHighlight() {
+    const raw = parseFloat(this.el.ceilingBaseFloorInput.value);
+    const cur = Number.isFinite(raw) ? raw : 0;
+    this.el.floorLevelPresets.querySelectorAll('.wall-chip').forEach((btn) => {
+      const f = parseFloat(btn.dataset.fl);
+      btn.classList.toggle('active', Math.abs(cur - f) < 0.05);
+    });
+  }
+
   saveCeilingBaseModal() {
+    const flRaw = parseFloat(this.el.ceilingBaseFloorInput.value);
+    const floorLevelCm = Number.isFinite(flRaw) ? round1(Math.max(-500, Math.min(500, flRaw))) : 0;
     const hVal = parseFloat(this.el.ceilingBaseHeightInput.value);
     const sVal = parseFloat(this.el.ceilingBaseSlabInput.value);
     const heightCm = Number.isFinite(hVal) && hVal > 0 ? round1(hVal) : null;
@@ -1473,14 +1320,18 @@ class MeasureApp {
     this.store.setCeilingBase({
       mode: this.ceilingBaseDraft.mode,
       heightCm,
-      slabHeightCm
+      slabHeightCm,
+      floorLevelCm
     });
     this.el.ceilingBaseModal.classList.add('hidden');
+    const flText = Math.abs(floorLevelCm) < 0.05 ? 'FL ±0.0' : `FL ${formatSignedCm(floorLevelCm)}`;
     if (heightCm) {
       const code = this.ceilingBaseDraft.mode === 'ch' ? 'CH' : 'SH';
-      this.showToast(`已儲存全室高程：${code} ${formatCm(heightCm)} cm`);
+      this.showToast(`已儲存全室高程：${code} ${formatCm(heightCm)} cm · ${flText}`);
+    } else if (Math.abs(floorLevelCm) >= 0.05) {
+      this.showToast(`已儲存全室地板高程：${flText} cm`);
     } else {
-      this.showToast('已清除全室高程設定');
+      this.showToast('已重設全室高程（FL ±0.0）');
     }
   }
 
@@ -1495,8 +1346,11 @@ class MeasureApp {
       const chip = document.createElement('button');
       chip.type = 'button';
       chip.className = 'opening-chip kind-window';
-      const code = z.kind === 'sh' ? 'SH' : 'CH';
-      chip.textContent = `${z.label} · ${code} ${formatCm(z.heightCm)} (${formatCm(z.widthCm)}×${formatCm(z.depthCm)})`;
+      const code = z.kind === 'sh' ? 'SH' : z.kind === 'fl' ? 'FL' : 'CH';
+      const hText = z.kind === 'fl'
+        ? (Math.abs(z.heightCm) < 0.05 ? '±0.0' : formatSignedCm(z.heightCm))
+        : formatCm(z.heightCm);
+      chip.textContent = `${z.label} · ${code} ${hText} (${formatCm(z.widthCm)}×${formatCm(z.depthCm)})`;
       chip.addEventListener('click', () => {
         this.el.ceilingBaseModal.classList.add('hidden');
         this.openKeypadForEditCeilingZone(z);
@@ -1546,7 +1400,7 @@ class MeasureApp {
     this.el.beamLabelInput.value = bm.label || '';
     this.el.itemNoteInput.value = bm.note || '';
     this.el.btnKeypadDelete.classList.remove('hidden');
-    this.el.btnKeypadZeroPad.classList.add('hidden');
+    this.el.btnKeypadZeroPad.classList.remove('hidden');
 
     this.renderBeamDraftUi();
     this.renderKeypadValue();
@@ -1579,8 +1433,8 @@ class MeasureApp {
     this.keypadFreshReplace = false;
     this.zoneDraftMeta = { kind: 'ch' };
 
-    this.el.keypadTitle.textContent = '輸入局部落差高度';
-    this.el.keypadSubtitle.textContent = `框選範圍 ${formatCm(rect.widthCm)} × ${formatCm(rect.depthCm)} cm（可於下方微調）`;
+    this.el.keypadTitle.textContent = '輸入局部高低差高程';
+    this.el.keypadSubtitle.textContent = `框選範圍 ${formatCm(rect.widthCm)} × ${formatCm(rect.depthCm)} cm（可選 CH / SH / FL ±）`;
     this.hideKeypadMetaBoxes();
     this.el.ceilingZoneMetaBox.classList.remove('hidden');
     this.el.noteRow.classList.add('hidden');
@@ -1599,12 +1453,13 @@ class MeasureApp {
 
   openKeypadForEditCeilingZone(zone) {
     this.keypadCtx = { kind: 'edit-zone', zoneId: zone.id };
-    this.keypadBuffer = formatCm(zone.heightCm);
+    const safeKind = ['sh', 'ch', 'fl'].includes(zone.kind) ? zone.kind : 'ch';
+    this.keypadBuffer = safeKind === 'fl' ? String(round1(zone.heightCm)) : formatCm(zone.heightCm);
     this.keypadFreshReplace = true;
-    this.zoneDraftMeta = { kind: zone.kind === 'sh' ? 'sh' : 'ch' };
+    this.zoneDraftMeta = { kind: safeKind };
 
-    this.el.keypadTitle.textContent = '編輯局部天花落差';
-    this.el.keypadSubtitle.textContent = `修改該區高度、尺寸或標籤`;
+    this.el.keypadTitle.textContent = '編輯局部高低差';
+    this.el.keypadSubtitle.textContent = `修改該區高度 / FL 高程、尺寸或標籤`;
     this.hideKeypadMetaBoxes();
     this.el.ceilingZoneMetaBox.classList.remove('hidden');
     this.el.noteRow.classList.add('hidden');
@@ -1612,7 +1467,7 @@ class MeasureApp {
     this.el.zoneDepthInput.value = String(round1(zone.depthCm));
     this.el.zoneLabelInput.value = zone.label || '';
     this.el.btnKeypadDelete.classList.remove('hidden');
-    this.el.btnKeypadZeroPad.classList.add('hidden');
+    this.el.btnKeypadZeroPad.classList.remove('hidden');
 
     this.renderZoneKindUi();
     this.renderKeypadValue();
@@ -1626,6 +1481,15 @@ class MeasureApp {
     this.el.zoneKindGroup.querySelectorAll('.seg-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.kind === this.zoneDraftMeta.kind);
     });
+  }
+
+  isFloorZoneCtx() {
+    return Boolean(
+      this.keypadCtx &&
+      (this.keypadCtx.kind === 'new-zone' || this.keypadCtx.kind === 'edit-zone') &&
+      this.zoneDraftMeta &&
+      this.zoneDraftMeta.kind === 'fl'
+    );
   }
 
   // ==================== 雙軌語音輸入邏輯 ====================
@@ -1657,11 +1521,24 @@ class MeasureApp {
       },
       onResult: (transcript, isFinal) => {
         const parsed = parseSpokenCm(transcript);
-        if (parsed && parsed.value >= MIN_SEGMENT_CM) {
-          this.keypadBuffer = formatCm(parsed.value);
+        const isFl = this.isFloorZoneCtx();
+        const isValidVal = parsed && (isFl ? (parsed.value >= -500 && parsed.value <= 500) : parsed.value >= MIN_SEGMENT_CM);
+        if (isValidVal) {
+          const hasExpr = Boolean(parsed.expression && /[+\-*/]/.test(parsed.expression.slice(1)));
+          if (hasExpr) {
+            this.keypadBuffer = parsed.expression;
+            this.lastEvaluatedFormula = parsed.expression;
+          } else {
+            this.keypadBuffer = isFl ? String(round1(parsed.value)) : formatCm(parsed.value);
+            this.lastEvaluatedFormula = '';
+          }
           this.keypadFreshReplace = false;
           this.renderKeypadValue();
-          this.setVoiceStatus(`辨識「${transcript}」→ ${formatCm(parsed.value)} cm`, 'ok');
+          const valStr = isFl ? formatSignedCm(parsed.value) : formatCm(parsed.value);
+          this.setVoiceStatus(
+            hasExpr ? `算式「${parsed.expression}」= ${valStr} cm` : `辨識「${transcript}」→ ${valStr} cm`,
+            'ok'
+          );
           if (isFinal && parsed.autoConfirm) {
             this.voiceCtrl.stop();
             this.confirmKeypad();
@@ -1684,13 +1561,14 @@ class MeasureApp {
   }
 
   prepareVoiceOnOpen(isNewEntry) {
+    this.lastEvaluatedFormula = '';
     if (this.dictationConfirmTimer) {
       clearTimeout(this.dictationConfirmTimer);
       this.dictationConfirmTimer = null;
     }
     this.el.voiceDictationInput.value = '';
     this.el.btnVoiceAuto.classList.toggle('active', this.voiceAutoListen);
-    this.setVoiceStatus('支援口語：三百二十五點五、兩米八、一百五（尾音「確認」自動套用）');
+    this.setVoiceStatus('支援口語與連續加減：三百五減二十五減三十六、100+25+36');
 
     if (isNewEntry && this.voiceAutoListen) {
       if (this.voiceCtrl.supported && navigator.onLine !== false) {
@@ -1710,16 +1588,29 @@ class MeasureApp {
     }
     const trimmed = (rawText || '').trim();
     if (!trimmed) {
-      this.setVoiceStatus('支援口語：三百二十五點五、兩米八、一百五（尾音「確認」自動套用）');
+      this.setVoiceStatus('支援口語與連續加減：三百五減二十五減三十六、100+25+36');
       return;
     }
 
     const parsed = parseSpokenCm(trimmed);
-    if (parsed && parsed.value >= MIN_SEGMENT_CM) {
-      this.keypadBuffer = formatCm(parsed.value);
+    const isFl = this.isFloorZoneCtx();
+    const isValidVal = parsed && (isFl ? (parsed.value >= -500 && parsed.value <= 500) : parsed.value >= MIN_SEGMENT_CM);
+    if (isValidVal) {
+      const hasExpr = Boolean(parsed.expression && /[+\-*/]/.test(parsed.expression.slice(1)));
+      if (hasExpr) {
+        this.keypadBuffer = parsed.expression;
+        this.lastEvaluatedFormula = parsed.expression;
+      } else {
+        this.keypadBuffer = isFl ? String(round1(parsed.value)) : formatCm(parsed.value);
+        this.lastEvaluatedFormula = '';
+      }
       this.keypadFreshReplace = false;
       this.renderKeypadValue();
-      this.setVoiceStatus(`離線解析「${trimmed}」→ ${formatCm(parsed.value)} cm`, 'ok');
+      const valStr = isFl ? formatSignedCm(parsed.value) : formatCm(parsed.value);
+      this.setVoiceStatus(
+        hasExpr ? `離線算式「${parsed.expression}」= ${valStr} cm` : `離線解析「${trimmed}」→ ${valStr} cm`,
+        'ok'
+      );
 
       if (parsed.autoConfirm) {
         this.dictationConfirmTimer = setTimeout(() => {
@@ -1727,7 +1618,7 @@ class MeasureApp {
         }, 400);
       }
     } else {
-      this.setVoiceStatus(`解析中：「${trimmed}」…（可唸如 兩米八 或 325.5）`, 'warn');
+      this.setVoiceStatus(`解析中：「${trimmed}」…（可唸如 100+25+36 或 兩米八）`, 'warn');
     }
   }
 
@@ -1744,13 +1635,51 @@ class MeasureApp {
     if (key === 'clear') {
       this.keypadBuffer = '';
       this.keypadFreshReplace = false;
+      this.lastEvaluatedFormula = '';
       this.renderKeypadValue();
       return;
     }
 
     if (key === 'backspace') {
       this.keypadFreshReplace = false;
+      this.lastEvaluatedFormula = '';
       this.keypadBuffer = this.keypadBuffer.slice(0, -1);
+      this.renderKeypadValue();
+      return;
+    }
+
+    if (key === '=') {
+      const res = evaluateMathExpression(this.keypadBuffer);
+      if (!res) {
+        this.showToast('算式尚未完成或無法計算');
+        return;
+      }
+      if (res.hasOperator) {
+        this.lastEvaluatedFormula = this.keypadBuffer.trim();
+      }
+      this.keypadBuffer = String(res.value);
+      this.keypadFreshReplace = false;
+      this.renderKeypadValue();
+      return;
+    }
+
+    const isOp = key === '+' || key === '-' || key === '*' || key === '/';
+    if (isOp) {
+      // 若原值為帶入舊值，按運算符號保留原數值繼續加減乘除
+      this.keypadFreshReplace = false;
+      if (this.keypadBuffer === '') {
+        if (key === '-') {
+          this.keypadBuffer = '-';
+          this.renderKeypadValue();
+        }
+        return;
+      }
+      if (this.keypadBuffer === '-' || this.keypadBuffer.endsWith('.')) return;
+      if (/[+\-*/]$/.test(this.keypadBuffer)) {
+        this.keypadBuffer = this.keypadBuffer.slice(0, -1) + key;
+      } else if (this.keypadBuffer.length < 48) {
+        this.keypadBuffer += key;
+      }
       this.renderKeypadValue();
       return;
     }
@@ -1758,38 +1687,59 @@ class MeasureApp {
     if (this.keypadFreshReplace) {
       this.keypadBuffer = '';
       this.keypadFreshReplace = false;
+      this.lastEvaluatedFormula = '';
+    } else {
+      this.lastEvaluatedFormula = '';
     }
+
+    const match = this.keypadBuffer.match(/^(.*[+\-*/])?([^+\-*/]*)$/);
+    const prefix = (match && match[1]) || '';
+    let term = (match && match[2]) || '';
 
     if (key === '.') {
-      if (this.keypadBuffer.includes('.')) return;
-      this.keypadBuffer = this.keypadBuffer === '' ? '0.' : `${this.keypadBuffer}.`;
+      if (term.includes('.')) return;
+      term = term === '' ? '0.' : `${term}.`;
     } else if (key === '00') {
-      if (this.keypadBuffer.includes('.')) return;
-      if (this.keypadBuffer === '' || this.keypadBuffer === '0') return;
-      if (this.keypadBuffer.length + 2 <= 4) this.keypadBuffer += '00';
+      if (term.includes('.')) return;
+      if (term === '' || term === '0') return;
+      if (term.length + 2 <= 5) term += '00';
     } else {
-      // 限制小數點後最多 1 位（精度 0.0）
-      const dotIdx = this.keypadBuffer.indexOf('.');
-      if (dotIdx >= 0 && this.keypadBuffer.length - dotIdx > 1) return;
-      // 整數部分最多 4 位數（支援至 4000~6000 cm）
-      if (dotIdx < 0 && this.keypadBuffer.length >= 4) return;
-      if (this.keypadBuffer === '0') {
-        this.keypadBuffer = key;
-      } else {
-        this.keypadBuffer += key;
-      }
+      // 限制單一項小數點後最多 1 位（精度 0.0）
+      const dotIdx = term.indexOf('.');
+      if (dotIdx >= 0 && term.length - dotIdx > 1) return;
+      // 整數部分最多 5 位數（便於連續運算）
+      if (dotIdx < 0 && term.length >= 5) return;
+      term = term === '0' ? key : `${term}${key}`;
     }
 
+    if ((prefix + term).length <= 48) {
+      this.keypadBuffer = prefix + term;
+    }
     this.renderKeypadValue();
   }
 
   renderKeypadValue() {
-    this.el.keypadValue.textContent = this.keypadBuffer === '' ? '0.0' : this.keypadBuffer;
+    const isFl = this.isFloorZoneCtx();
+    const displayStr = this.keypadBuffer === ''
+      ? (isFl ? '±0.0' : '0.0')
+      : this.keypadBuffer.replace(/\*/g, '×').replace(/\//g, '÷');
+    this.el.keypadValue.textContent = displayStr;
+
+    const evalRes = evaluateMathExpression(this.keypadBuffer);
+    if (evalRes && evalRes.hasOperator) {
+      const valText = isFl ? formatSignedCm(evalRes.value) : formatCm(evalRes.value);
+      this.el.keypadExprPreview.textContent = `= ${valText} cm`;
+      this.el.keypadExprPreview.classList.remove('hidden');
+    } else {
+      this.el.keypadExprPreview.textContent = '';
+      this.el.keypadExprPreview.classList.add('hidden');
+    }
+
+    const val = evalRes ? evalRes.value : NaN;
 
     if (this.keypadCtx && (this.keypadCtx.kind === 'new-check' || this.keypadCtx.kind === 'edit-check')) {
       const comp = this.keypadCtx.computedLengthCm;
       this.el.checkComputedVal.textContent = `${formatCm(comp)} cm`;
-      const val = parseFloat(this.keypadBuffer);
       if (Number.isFinite(val) && val > 0) {
         const diff = round1(val - comp);
         const abs = Math.abs(diff);
@@ -1804,9 +1754,8 @@ class MeasureApp {
     if (this.keypadCtx && (this.keypadCtx.kind === 'new-beam' || this.keypadCtx.kind === 'edit-beam')) {
       const sh = getSlabHeightCm(this.store.project);
       this.el.beamSlabRefVal.textContent = sh ? `${formatCm(sh)} cm` : '未設 SH';
-      const bh = parseFloat(this.keypadBuffer);
-      if (sh && Number.isFinite(bh) && bh > 0) {
-        const depth = round1(sh - bh);
+      if (sh && Number.isFinite(val) && val > 0) {
+        const depth = round1(sh - val);
         this.el.beamDepthCalcVal.textContent = depth > 0 ? `${formatCm(depth)} cm` : '超出身高';
         this.el.beamDepthCalcVal.className = depth > 0 ? 'diff-ok' : 'diff-bad';
       } else {
@@ -1816,7 +1765,6 @@ class MeasureApp {
     }
 
     if (this.keypadCtx && this.keypadCtx.kind === 'branch-seg') {
-      const val = parseFloat(this.keypadBuffer);
       if (Number.isFinite(val) && val > 0 && val < this.keypadCtx.segLength) {
         const off = this.keypadCtx.anchor === 'start' ? val : this.keypadCtx.segLength - val;
         this.canvasCtrl.setBranchPreview({ segmentId: this.keypadCtx.segmentId, offsetFromStartCm: off });
@@ -1830,18 +1778,39 @@ class MeasureApp {
 
   confirmKeypad() {
     if (!this.keypadCtx) return;
-    const val = parseFloat(this.keypadBuffer);
+    const isFlZone = this.isFloorZoneCtx();
+    const evalRes = evaluateMathExpression(this.keypadBuffer);
+    const val = evalRes ? evalRes.value : NaN;
     const maxLimit =
       this.keypadCtx.kind === 'new-check' || this.keypadCtx.kind === 'edit-check'
         ? MAX_CHECKLINE_CM
         : MAX_SEGMENT_CM;
 
-    if (!Number.isFinite(val) || val < MIN_SEGMENT_CM || val > maxLimit) {
+    if (isFlZone) {
+      if (!Number.isFinite(val) || val < -500 || val > 500) {
+        this.showToast('請輸入 -500.0 ～ +500.0 cm 的有效地板高程');
+        return;
+      }
+    } else if (!Number.isFinite(val) || val < MIN_SEGMENT_CM || val > maxLimit) {
       this.showToast(`請輸入 ${MIN_SEGMENT_CM.toFixed(1)} ～ ${maxLimit.toFixed(1)} cm 的有效尺寸`);
       return;
     }
 
     const rounded = round1(val);
+    const exprText = evalRes && evalRes.hasOperator
+      ? this.keypadBuffer.trim().replace(/\*/g, '×').replace(/\//g, '÷')
+      : (this.lastEvaluatedFormula ? this.lastEvaluatedFormula.replace(/\*/g, '×').replace(/\//g, '÷') : '');
+    const valDisplayForNote = isFlZone ? formatSignedCm(rounded) : formatCm(rounded);
+    const formulaNote = exprText ? `算式: ${exprText} = ${valDisplayForNote}` : '';
+    const mergeFormulaNote = (existingNote) => {
+      const clean = (existingNote || '').trim();
+      if (!formulaNote) return clean;
+      if (!clean) return formulaNote;
+      if (clean.includes(formulaNote)) return clean;
+      if (/^算式:\s/.test(clean) && !clean.includes('；')) return formulaNote;
+      return `${clean}；${formulaNote}`;
+    };
+
     const ctx = this.keypadCtx;
     this.closeKeypad();
 
@@ -1854,9 +1823,11 @@ class MeasureApp {
         angleDeg: ctx.draft.angleDeg,
         lengthCm: rounded,
         snapEndNodeId: ctx.draft.snapEndNodeId,
-        crossWallShiftCm
+        crossWallShiftCm,
+        note: formulaNote
       });
 
+      const exprHint = exprText ? `（${exprText}）` : '';
       if (res.closureGapCm !== null) {
         if (res.closedToExisting) {
           this.showToast(`已自動閉合起點（誤差 ${formatCm(res.closureGapCm)} cm）`);
@@ -1864,15 +1835,15 @@ class MeasureApp {
           this.showToast(`提醒：依實測值距離目標端點尚差 ${formatCm(res.closureGapCm)} cm（已保留原始尺寸）`);
         }
       } else if (crossWallShiftCm > 0.1) {
-        this.showToast(`已從對側牆面起算建立 ${formatCm(rounded)} cm（已自動跨過牆厚）`);
+        this.showToast(`已從對側牆面起算建立 ${formatCm(rounded)} cm${exprHint}（已自動跨過牆厚）`);
       } else {
-        this.showToast(`已建立 ${formatCm(rounded)} cm，可直接畫下一條連接線`);
+        this.showToast(`已建立 ${formatCm(rounded)} cm${exprHint}，可直接畫下一條連接線`);
       }
       return;
     }
 
     if (ctx.kind === 'edit-seg') {
-      const note = this.el.itemNoteInput.value || '';
+      const note = mergeFormulaNote(this.el.itemNoteInput.value);
       const wall = this.segWallDraft && this.segWallDraft.thicknessCm > 0
         ? { thicknessCm: round1(this.segWallDraft.thicknessCm), offsetSide: this.segWallDraft.offsetSide || 'right' }
         : null;
@@ -1892,7 +1863,7 @@ class MeasureApp {
 
     if (ctx.kind === 'new-check') {
       const label = this.el.checkLabelInput.value || '';
-      const note = this.el.itemNoteInput.value || '';
+      const note = mergeFormulaNote(this.el.itemNoteInput.value);
       const cl = this.store.addCheckLine({
         start: ctx.draft.start,
         end: ctx.draft.end,
@@ -1907,7 +1878,7 @@ class MeasureApp {
 
     if (ctx.kind === 'edit-check') {
       const label = this.el.checkLabelInput.value || '';
-      const note = this.el.itemNoteInput.value || '';
+      const note = mergeFormulaNote(this.el.itemNoteInput.value);
       this.store.updateCheckLine(ctx.checkLineId, {
         measuredLength: rounded,
         label,
@@ -1919,7 +1890,7 @@ class MeasureApp {
 
     if (ctx.kind === 'new-beam') {
       const label = this.el.beamLabelInput.value || '';
-      const note = this.el.itemNoteInput.value || '';
+      const note = mergeFormulaNote(this.el.itemNoteInput.value);
       const meta = this.beamDraftMeta || { widthCm: 0, offsetSide: 'center' };
       const bm = this.store.addBeam({
         start: ctx.draft.start,
@@ -1938,7 +1909,7 @@ class MeasureApp {
 
     if (ctx.kind === 'edit-beam') {
       const label = this.el.beamLabelInput.value || '';
-      const note = this.el.itemNoteInput.value || '';
+      const note = mergeFormulaNote(this.el.itemNoteInput.value);
       const meta = this.beamDraftMeta || { widthCm: 0, offsetSide: 'center' };
       this.store.updateBeam(ctx.beamId, {
         bottomHeightCm: rounded,
@@ -1956,7 +1927,10 @@ class MeasureApp {
       const wIn = parseFloat(this.el.zoneWidthInput.value);
       const dIn = parseFloat(this.el.zoneDepthInput.value);
       const label = this.el.zoneLabelInput.value || '';
-      const code = kind === 'sh' ? 'SH' : 'CH';
+      const code = kind === 'sh' ? 'SH' : kind === 'fl' ? 'FL' : 'CH';
+      const valDisplay = kind === 'fl'
+        ? (Math.abs(rounded) < 0.05 ? '±0.0' : formatSignedCm(rounded))
+        : formatCm(rounded);
 
       if (ctx.kind === 'new-zone') {
         const w = Number.isFinite(wIn) && wIn >= 5 ? wIn : ctx.rect.widthCm;
@@ -1971,7 +1945,7 @@ class MeasureApp {
           label
         });
         this.setMode('draw');
-        this.showToast(`已建立局部落差區：${code} ${formatCm(rounded)} cm`);
+        this.showToast(`已建立局部高低差：${code} ${valDisplay} cm`);
       } else {
         this.store.updateCeilingZone(ctx.zoneId, {
           kind,
@@ -1980,7 +1954,7 @@ class MeasureApp {
           heightCm: rounded,
           label
         });
-        this.showToast(`已更新局部落差區：${code} ${formatCm(rounded)} cm`);
+        this.showToast(`已更新局部高低差：${code} ${valDisplay} cm`);
       }
       return;
     }
@@ -2031,6 +2005,7 @@ class MeasureApp {
     }
     this.el.voiceDictationInput.blur();
     this.canvasCtrl.setBranchPreview(null);
+    this.lastEvaluatedFormula = '';
     this.keypadCtx = null;
     this.el.keypadModal.classList.add('hidden');
   }

@@ -1147,32 +1147,48 @@ export class MeasureCanvas {
     const w = Math.abs(tr.x - bl.x);
     const h = Math.abs(tr.y - bl.y);
 
+    const isFloor = z.kind === 'fl';
+    const fillCol = isFloor
+      ? (isSelected ? 'rgba(251, 146, 60, 0.24)' : 'rgba(251, 146, 60, 0.11)')
+      : (isSelected ? 'rgba(232, 121, 249, 0.22)' : 'rgba(232, 121, 249, 0.1)');
+    const strokeCol = isFloor
+      ? (isSelected ? '#fed7aa' : '#fb923c')
+      : (isSelected ? '#f5d0fe' : '#e879f9');
+    const textCol = isFloor ? '#fed7aa' : '#f5d0fe';
+
     ctx.save();
-    ctx.fillStyle = isSelected ? 'rgba(232, 121, 249, 0.22)' : 'rgba(232, 121, 249, 0.1)';
+    ctx.fillStyle = fillCol;
     ctx.fillRect(left, top, w, h);
 
     ctx.beginPath();
     ctx.setLineDash([6, 5]);
     ctx.rect(left, top, w, h);
     ctx.lineWidth = isSelected ? 2.4 : 1.5;
-    ctx.strokeStyle = isSelected ? '#f5d0fe' : '#e879f9';
+    ctx.strokeStyle = strokeCol;
     ctx.stroke();
     ctx.setLineDash([]);
 
     if (w >= 46 && h >= 26) {
-      const code = z.kind === 'sh' ? 'SH' : 'CH';
-      const label = `${z.label ? `${z.label} ` : ''}${code} ${formatCm(z.heightCm)}`;
+      let valLabel;
+      if (isFloor) {
+        const flStr = Math.abs(z.heightCm) < 0.05 ? '±0.0' : formatSignedCm(z.heightCm);
+        valLabel = `FL ${flStr}`;
+      } else {
+        const code = z.kind === 'sh' ? 'SH' : 'CH';
+        valLabel = `${code} ${formatCm(z.heightCm)}`;
+      }
+      const label = `${z.label ? `${z.label} ` : ''}${valLabel}`;
       ctx.font = '600 11.5px -apple-system, BlinkMacSystemFont, "Noto Sans TC", sans-serif';
       const tw = ctx.measureText(label).width + 12;
       const cx = left + w / 2;
       const cy = top + h / 2;
       ctx.fillStyle = 'rgba(13, 19, 26, 0.85)';
-      ctx.strokeStyle = '#e879f9';
+      ctx.strokeStyle = strokeCol;
       ctx.lineWidth = 1;
       this.roundRect(ctx, cx - tw / 2, cy - 10, tw, 20, 6);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = '#f5d0fe';
+      ctx.fillStyle = textCol;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(label, cx, cy + 0.5);

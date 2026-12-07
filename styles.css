@@ -344,13 +344,13 @@ input {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 18px;
-  padding: 14px;
+  padding: 12px;
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
-  max-height: 90dvh;
+  max-height: 92dvh;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .sheet-header {
@@ -379,6 +379,25 @@ input {
   font-size: 14px;
   font-weight: 600;
   padding: 4px 8px;
+  cursor: pointer;
+}
+
+.header-action-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.header-danger-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(248, 113, 113, 0.5);
+  background: rgba(248, 113, 113, 0.16);
+  color: var(--danger);
+  font-size: 12.5px;
+  font-weight: 700;
   cursor: pointer;
 }
 
@@ -790,41 +809,60 @@ input {
 
 .readout-box {
   display: flex;
-  align-items: baseline;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 10px 14px;
-  border-radius: 12px;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 7px 12px;
+  border-radius: 11px;
   background: var(--bg);
   border: 1px solid var(--border);
 }
 
-.readout-value {
-  font-size: 32px;
+.readout-preview {
+  font-size: 12.5px;
   font-weight: 700;
-  letter-spacing: 0.5px;
+  color: var(--ok);
   font-variant-numeric: tabular-nums;
 }
 
+.readout-main-row {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 6px;
+  overflow: hidden;
+}
+
+.readout-value {
+  font-size: 27px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  font-variant-numeric: tabular-nums;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+
 .readout-unit {
-  font-size: 16px;
+  font-size: 14px;
   color: var(--text-muted);
   font-weight: 600;
+  flex-shrink: 0;
 }
 
 .keypad-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 8px;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
 }
 
 .key-btn {
-  height: 52px;
-  border-radius: 12px;
+  height: 44px;
+  border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--surface-elev);
   color: var(--text);
-  font-size: 21px;
+  font-size: 19px;
   font-weight: 600;
   cursor: pointer;
 }
@@ -837,7 +875,14 @@ input {
 .fn-key {
   background: #1a2432;
   color: var(--accent);
-  font-size: 18px;
+  font-size: 16px;
+}
+
+.op-key {
+  background: #172536;
+  border-color: #2f4863;
+  color: #fbbf24;
+  font-size: 19px;
 }
 
 .danger-key {

@@ -99,7 +99,10 @@
           <h2 id="keypadTitle" class="sheet-title">輸入線段尺寸</h2>
           <p id="keypadSubtitle" class="sheet-subtitle">預設單位 cm，精度 0.0</p>
         </div>
-        <button id="btnKeypadCancel" class="text-btn" type="button">取消</button>
+        <div class="header-action-pair">
+          <button id="btnKeypadDelete" class="header-danger-btn hidden" type="button">刪除</button>
+          <button id="btnKeypadCancel" class="text-btn" type="button">取消</button>
+        </div>
       </div>
 
       <!-- 修改既有牆線時才顯示：雙模式切換（自動整體平移 vs 僅移終點）與單段牆厚微調 -->
@@ -216,9 +219,10 @@
 
       <!-- 局部天花／樓板高低差矩形框時顯示 -->
       <div id="ceilingZoneMetaBox" class="check-meta-box hidden">
-        <div class="segmented-control" id="zoneKindGroup">
-          <button class="seg-btn active" type="button" data-kind="ch">天花淨高 CH</button>
-          <button class="seg-btn" type="button" data-kind="sh">樓板淨高 SH</button>
+        <div class="segmented-control three-col" id="zoneKindGroup">
+          <button class="seg-btn active" type="button" data-kind="ch">天花 CH</button>
+          <button class="seg-btn" type="button" data-kind="sh">樓板 SH</button>
+          <button class="seg-btn" type="button" data-kind="fl">地坪 FL</button>
         </div>
         <div class="two-col-inputs">
           <label class="field-label">
@@ -257,36 +261,43 @@
             自動聽
           </button>
         </div>
-        <div id="voiceStatus" class="voice-status">支援口語：三百二十五點五、兩米八、一百五（尾音唸「確認」自動套用）</div>
+        <div id="voiceStatus" class="voice-status">支援連加減與四則運算（例：100+25+36、350-25-36、兩米八加五十）</div>
       </div>
 
-      <!-- 數值顯示區 -->
+      <!-- 數值與運算式顯示區 -->
       <div class="readout-box">
-        <span id="keypadValue" class="readout-value">0.0</span>
-        <span class="readout-unit">cm</span>
+        <span id="keypadExprPreview" class="readout-preview hidden">= 0.0 cm</span>
+        <div class="readout-main-row">
+          <span id="keypadValue" class="readout-value">0.0</span>
+          <span class="readout-unit">cm</span>
+        </div>
       </div>
 
-      <!-- 大按鍵數字鍵盤 -->
+      <!-- 緊湊 5 欄四則運算數字鍵盤 -->
       <div class="keypad-grid">
         <button class="key-btn" type="button" data-key="7">7</button>
         <button class="key-btn" type="button" data-key="8">8</button>
         <button class="key-btn" type="button" data-key="9">9</button>
+        <button class="key-btn op-key" type="button" data-key="/">÷</button>
         <button class="key-btn fn-key" type="button" data-key="backspace">⌫</button>
 
         <button class="key-btn" type="button" data-key="4">4</button>
         <button class="key-btn" type="button" data-key="5">5</button>
         <button class="key-btn" type="button" data-key="6">6</button>
+        <button class="key-btn op-key" type="button" data-key="*">×</button>
         <button class="key-btn fn-key" type="button" data-key="clear">C</button>
 
         <button class="key-btn" type="button" data-key="1">1</button>
         <button class="key-btn" type="button" data-key="2">2</button>
         <button class="key-btn" type="button" data-key="3">3</button>
-        <button id="btnKeypadDelete" class="key-btn danger-key hidden" type="button">刪除</button>
-        <button id="btnKeypadZeroPad" class="key-btn fn-key" type="button" data-key="00">00</button>
+        <button class="key-btn op-key" type="button" data-key="-">−</button>
+        <button class="key-btn fn-key" type="button" data-key="=">=</button>
 
         <button class="key-btn" type="button" data-key="0">0</button>
+        <button id="btnKeypadZeroPad" class="key-btn fn-key" type="button" data-key="00">00</button>
         <button class="key-btn" type="button" data-key=".">.</button>
-        <button id="btnKeypadConfirm" class="key-btn confirm-key span-2" type="button">確認套用</button>
+        <button class="key-btn op-key" type="button" data-key="+">＋</button>
+        <button id="btnKeypadConfirm" class="key-btn confirm-key" type="button">確認</button>
       </div>
     </div>
   </div>
@@ -455,6 +466,22 @@
           <button class="wall-chip" type="button" data-h="330">330</button>
           <button class="wall-chip" type="button" data-h="360">360</button>
         </div>
+
+        <div class="wall-inline-block">
+          <div class="wall-custom-row">
+            <span class="option-label">地板高程 FL (cm，預設 ±0.0)</span>
+            <input id="ceilingBaseFloorInput" class="text-input wall-custom-wide" type="number" inputmode="decimal" step="0.5" min="-500" max="500" placeholder="0.0" />
+          </div>
+          <div class="wall-chips-row" id="floorLevelPresets">
+            <button class="wall-chip" type="button" data-fl="-5">-5</button>
+            <button class="wall-chip" type="button" data-fl="-3">-3</button>
+            <button class="wall-chip" type="button" data-fl="-2.5">-2.5</button>
+            <button class="wall-chip" type="button" data-fl="0">±0.0</button>
+            <button class="wall-chip" type="button" data-fl="15">+15</button>
+            <button class="wall-chip" type="button" data-fl="18">+18</button>
+          </div>
+        </div>
+
         <button id="btnSaveCeilingBase" class="primary-full-btn" type="button">儲存全室高程</button>
       </div>
 

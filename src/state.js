@@ -52,7 +52,8 @@ export function createEmptyProject(name = '新丈量空間') {
       ceilingBase: {
         mode: 'sh',
         heightCm: null,
-        slabHeightCm: null
+        slabHeightCm: null,
+        floorLevelCm: 0
       },
       furniture: [],
       ceilings: [],
@@ -188,7 +189,8 @@ export function createSampleProject() {
       ceilingBase: {
         mode: 'sh',
         heightCm: 315.0,
-        slabHeightCm: null
+        slabHeightCm: null,
+        floorLevelCm: 0
       },
       furniture: [],
       ceilings: [
@@ -766,13 +768,14 @@ export class MeasureStore {
 
   // ==================== 天花／樓板高程（SH / CH）與局部落差區 ====================
 
-  setCeilingBase({ mode, heightCm, slabHeightCm = null }) {
+  setCeilingBase({ mode, heightCm, slabHeightCm = null, floorLevelCm = 0 }) {
     this.pushHistory();
     const p = this.project;
     p.extensions.ceilingBase = {
       mode: mode === 'ch' ? 'ch' : 'sh',
       heightCm: Number.isFinite(heightCm) && heightCm > 0 ? round1(heightCm) : null,
-      slabHeightCm: mode === 'ch' && Number.isFinite(slabHeightCm) && slabHeightCm > 0 ? round1(slabHeightCm) : null
+      slabHeightCm: mode === 'ch' && Number.isFinite(slabHeightCm) && slabHeightCm > 0 ? round1(slabHeightCm) : null,
+      floorLevelCm: Number.isFinite(floorLevelCm) ? round1(floorLevelCm) : 0
     };
     this.saveToStorage();
     this.notify();
@@ -782,15 +785,16 @@ export class MeasureStore {
     this.pushHistory();
     const p = this.project;
     const list = p.extensions.ceilings;
+    const normKind = kind === 'sh' || kind === 'fl' ? kind : 'ch';
     const zone = {
       id: makeId('clg'),
-      kind: kind === 'sh' ? 'sh' : 'ch',
+      kind: normKind,
       x: round1(x),
       y: round1(y),
       widthCm: Math.max(5, round1(widthCm)),
       depthCm: Math.max(5, round1(depthCm)),
       heightCm: round1(heightCm),
-      label: label.trim() || `落差-${list.length + 1}`,
+      label: label.trim() || (normKind === 'fl' ? `地坪-${list.length + 1}` : `落差-${list.length + 1}`),
       layer: 'A-CLNG'
     };
     list.push(zone);
@@ -805,8 +809,8 @@ export class MeasureStore {
     const p = this.project;
     const z = (p.extensions.ceilings || []).find((c) => c.id === zoneId);
     if (!z) return false;
-    if (patch.kind === 'ch' || patch.kind === 'sh') z.kind = patch.kind;
-    if (Number.isFinite(patch.heightCm) && patch.heightCm > 0) z.heightCm = round1(patch.heightCm);
+    if (patch.kind === 'ch' || patch.kind === 'sh' || patch.kind === 'fl') z.kind = patch.kind;
+    if (Number.isFinite(patch.heightCm) && (z.kind === 'fl' || patch.heightCm > 0)) z.heightCm = round1(patch.heightCm);
     if (Number.isFinite(patch.widthCm) && patch.widthCm >= 5) z.widthCm = round1(patch.widthCm);
     if (Number.isFinite(patch.depthCm) && patch.depthCm >= 5) z.depthCm = round1(patch.depthCm);
     if (typeof patch.label === 'string' && patch.label.trim()) z.label = patch.label.trim();
@@ -948,7 +952,7 @@ export class MeasureStore {
     p.checkLines = [];
     p.extensions.ceilings = [];
     p.extensions.beams = [];
-    p.extensions.ceilingBase = { mode: 'sh', heightCm: null, slabHeightCm: null };
+    p.extensions.ceilingBase = { mode: 'sh', heightCm: null, slabHeightCm: null, floorLevelCm: 0 };
     this.activeNodeId = null;
     this.selectedSegmentId = null;
     this.selectedCheckLineId = null;

@@ -20,6 +20,98 @@ export function formatSignedCm(value) {
   return `${r > 0 ? '+' : ''}${r.toFixed(1)}`;
 }
 
+/**
+ * 安全計算四則運算式（支援 + - * / 與小數、前導負號，不用 eval）
+ * 回傳 { value, raw, hasOperator } 或 null
+ */
+export function evaluateMathExpression(input) {
+  if (typeof input !== 'string') return null;
+  const cleaned = input
+    .replace(/\s+/g, '')
+    .replace(/[＋]/g, '+')
+    .replace(/[－−]/g, '-')
+    .replace(/[×xX]/g, '*')
+    .replace(/[÷]/g, '/');
+  if (!cleaned) return null;
+
+  // 拆解 token（允許開頭或運算子後接單一正負號）
+  const tokens = [];
+  let i = 0;
+  let expectOperand = true;
+  let opCount = 0;
+
+  while (i < cleaned.length) {
+    const ch = cleaned[i];
+    if (expectOperand) {
+      let sign = '';
+      if (ch === '-' || ch === '+') {
+        sign = ch;
+        i += 1;
+      }
+      let numStr = '';
+      let dotSeen = false;
+      while (i < cleaned.length) {
+        const c = cleaned[i];
+        if (c >= '0' && c <= '9') {
+          numStr += c;
+          i += 1;
+        } else if (c === '.' && !dotSeen) {
+          dotSeen = true;
+          numStr += c;
+          i += 1;
+        } else {
+          break;
+        }
+      }
+      if (!numStr || numStr === '.') return null;
+      const val = parseFloat(sign + numStr);
+      if (!Number.isFinite(val)) return null;
+      tokens.push(val);
+      expectOperand = false;
+    } else {
+      if (ch === '+' || ch === '-' || ch === '*' || ch === '/') {
+        tokens.push(ch);
+        opCount += 1;
+        i += 1;
+        expectOperand = true;
+      } else {
+        return null;
+      }
+    }
+  }
+
+  if (expectOperand || tokens.length === 0) return null;
+
+  // 第一輪：乘除優先
+  const pass1 = [tokens[0]];
+  for (let k = 1; k < tokens.length; k += 2) {
+    const op = tokens[k];
+    const rhs = tokens[k + 1];
+    if (op === '*' || op === '/') {
+      const lhs = pass1.pop();
+      if (op === '/' && Math.abs(rhs) < 1e-12) return null;
+      pass1.push(op === '*' ? lhs * rhs : lhs / rhs);
+    } else {
+      pass1.push(op, rhs);
+    }
+  }
+
+  // 第二輪：加減
+  let acc = pass1[0];
+  for (let k = 1; k < pass1.length; k += 2) {
+    const op = pass1[k];
+    const rhs = pass1[k + 1];
+    acc = op === '+' ? acc + rhs : acc - rhs;
+  }
+
+  if (!Number.isFinite(acc)) return null;
+  return {
+    value: round1(acc),
+    raw: acc,
+    hasOperator: opCount > 0
+  };
+}
+
 export function normalizeDeg(deg) {
   let a = deg % 360;
   if (a < 0) a += 360;
@@ -1112,6 +1204,13 @@ export function getSlabHeightCm(project) {
     return base.slabHeightCm;
   }
   return null;
+}
+
+// 取得空間基準地板高程 FL（cm，預設 0.0）
+export function getFloorLevelCm(project) {
+  const base = project && project.extensions && project.extensions.ceilingBase;
+  if (!base || !Number.isFinite(base.floorLevelCm)) return 0;
+  return round1(base.floorLevelCm);
 }
 
 // 同步更新所有外露梁的錨點世界座標
