@@ -551,6 +551,12 @@ input {
   cursor: pointer;
 }
 
+.add-opening-btn.branch-btn {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.16);
+  color: var(--accent);
+}
+
 .opening-chips-list {
   display: flex;
   flex-wrap: wrap;

@@ -6,6 +6,7 @@ import {
   distance,
   getNodeMap,
   resizeSegmentInProject,
+  splitSegmentInProject,
   syncCheckLines,
   syncBeams
 } from './geometry.js';
@@ -509,6 +510,24 @@ export class MeasureStore {
     this.saveToStorage();
     this.notify();
     return result;
+  }
+
+  // 在既有牆線中段建立分支點並自動設為下筆起點（T 字隔間牆）
+  branchSegmentAt(segmentId, offsetFromStartCm) {
+    this.pushHistory();
+    const p = this.project;
+    const res = splitSegmentInProject(p, segmentId, offsetFromStartCm, makeId);
+    if (!res.ok) {
+      // 還原無效歷史紀錄
+      this.history.pop();
+      return res;
+    }
+    this.activeNodeId = res.branchNode.id;
+    this.selectedSegmentId = null;
+    this.selectedCheckLineId = null;
+    this.saveToStorage();
+    this.notify();
+    return res;
   }
 
   // 在既有牆線段新增門窗開口（支援單開門 / 拉門 / 窗戶）

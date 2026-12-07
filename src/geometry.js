@@ -428,6 +428,115 @@ export function resizeSegmentInProject(project, segmentId, newLengthCm, mode = '
   };
 }
 
+/**
+ * 在既有牆線中段指定距離處精確分割出分支節點（供 T 字隔間牆使用）
+ * 會保留原有牆厚、分割門窗開口，並自動重算檢核線與外露梁的錨點參數
+ */
+export function splitSegmentInProject(project, segmentId, offsetFromStartCm, makeId) {
+  const segIndex = project.segments.findIndex((s) => s.id === segmentId);
+  if (segIndex < 0) return { ok: false, message: '找不到目標牆線' };
+
+  const seg = project.segments[segIndex];
+  const nodeMap = getNodeMap(project);
+  const p1 = nodeMap.get(seg.startNodeId);
+  const p2 = nodeMap.get(seg.endNodeId);
+  if (!p1 || !p2) return { ok: false, message: '節點遺失' };
+
+  const actualLen = distance(p1, p2);
+  const d = round1(offsetFromStartCm);
+  if (!Number.isFinite(d) || d < 0.5 || d > actualLen - 0.5) {
+    return { ok: false, message: `分支距離需介於 0.5 ～ ${formatCm(actualLen - 0.5)} cm` };
+  }
+
+  // 避免在門窗開口正中間直接分割
+  const openings = Array.isArray(seg.openings) ? seg.openings : [];
+  for (const op of openings) {
+    const oa = Number(op.offsetFromStartCm) || 0;
+    const ob = oa + (Number(op.widthCm) || 0);
+    if (d > oa + 0.1 && d < ob - 0.1) {
+      return { ok: false, message: '分支點不可落在門窗開口內部，請避開門窗位置' };
+    }
+  }
+
+  const ratio = d / actualLen;
+  const branchNode = {
+    id: makeId('n'),
+    x: p1.x + (p2.x - p1.x) * ratio,
+    y: p1.y + (p2.y - p1.y) * ratio
+  };
+  project.nodes.push(branchNode);
+
+  const wallCopyA = seg.wall ? { ...seg.wall } : null;
+  const wallCopyB = seg.wall ? { ...seg.wall } : null;
+
+  const openingsA = [];
+  const openingsB = [];
+  for (const op of openings) {
+    const oa = Number(op.offsetFromStartCm) || 0;
+    const ob = oa + (Number(op.widthCm) || 0);
+    if (ob <= d + 0.1) {
+      openingsA.push({ ...op });
+    } else {
+      openingsB.push({
+        ...op,
+        offsetFromStartCm: Math.max(0, round1(oa - d))
+      });
+    }
+  }
+
+  const lenB = Math.max(0.1, round1((Number(seg.length) || actualLen) - d));
+  const segA = {
+    id: makeId('s'),
+    startNodeId: seg.startNodeId,
+    endNodeId: branchNode.id,
+    length: d,
+    angleDeg: seg.angleDeg,
+    layer: seg.layer || 'A-WALL-MEAS',
+    note: seg.note || '',
+    wall: wallCopyA,
+    openings: openingsA
+  };
+  const segB = {
+    id: makeId('s'),
+    startNodeId: branchNode.id,
+    endNodeId: seg.endNodeId,
+    length: lenB,
+    angleDeg: seg.angleDeg,
+    layer: seg.layer || 'A-WALL-MEAS',
+    note: seg.note || '',
+    wall: wallCopyB,
+    openings: openingsB
+  };
+
+  project.segments.splice(segIndex, 1, segA, segB);
+
+  // 重新映射綁定在原線段上的檢核線與外露梁錨點
+  const remapAnchor = (anchor) => {
+    if (!anchor || anchor.type !== 'segment' || anchor.segmentId !== segmentId) return;
+    const t = typeof anchor.t === 'number' ? anchor.t : 0.5;
+    if (t <= ratio) {
+      anchor.segmentId = segA.id;
+      anchor.t = ratio > 1e-6 ? Math.max(0, Math.min(1, t / ratio)) : 0;
+    } else {
+      anchor.segmentId = segB.id;
+      anchor.t = 1 - ratio > 1e-6 ? Math.max(0, Math.min(1, (t - ratio) / (1 - ratio))) : 0;
+    }
+  };
+  for (const cl of project.checkLines || []) {
+    remapAnchor(cl.start);
+    remapAnchor(cl.end);
+  }
+  for (const bm of (project.extensions && project.extensions.beams) || []) {
+    remapAnchor(bm.start);
+    remapAnchor(bm.end);
+  }
+
+  syncCheckLines(project);
+  syncBeams(project);
+
+  return { ok: true, branchNode, segA, segB };
+}
+
 // 無限直線交點（p + t*d1 與 q + u*d2），平行時回傳 null
 function intersectLines(p, d1, q, d2) {
   const denom = d1.x * d2.y - d1.y * d2.x;
@@ -495,48 +604,117 @@ export function computeWallGeometries(project, nodeMap = null) {
     nodeIncidents.get(seg.endNodeId).push({ geom, atStart: false });
   }
 
-  // 在「恰好兩條有牆厚牆段相接」的轉角節點執行自動斜接
+  // 在有牆厚牆段相接的節點執行斜接（2條：轉角斜接；3條以上：T 字牆無縫對齊）
   for (const [nodeId, list] of nodeIncidents.entries()) {
-    if (list.length !== 2) continue;
     const node = nMap.get(nodeId);
-    if (!node) continue;
+    if (!node || list.length < 2) continue;
 
-    const [a, b] = list;
-    const outDirA = a.atStart ? a.geom.u : { x: -a.geom.u.x, y: -a.geom.u.y };
-    const outDirB = b.atStart ? b.geom.u : { x: -b.geom.u.x, y: -b.geom.u.y };
+    if (list.length === 2) {
+      const [a, b] = list;
+      const outDirA = a.atStart ? a.geom.u : { x: -a.geom.u.x, y: -a.geom.u.y };
+      const outDirB = b.atStart ? b.geom.u : { x: -b.geom.u.x, y: -b.geom.u.y };
 
-    // 面向節點往外看時的左右邊界起點
-    const leftPtA = a.atStart ? a.geom.posStart : a.geom.negEnd;
-    const rightPtA = a.atStart ? a.geom.negStart : a.geom.posEnd;
-    const leftPtB = b.atStart ? b.geom.posStart : b.geom.negEnd;
-    const rightPtB = b.atStart ? b.geom.negStart : b.geom.posEnd;
+      // 面向節點往外看時的左右邊界起點
+      const leftPtA = a.atStart ? a.geom.posStart : a.geom.negEnd;
+      const rightPtA = a.atStart ? a.geom.negStart : a.geom.posEnd;
+      const leftPtB = b.atStart ? b.geom.posStart : b.geom.negEnd;
+      const rightPtB = b.atStart ? b.geom.negStart : b.geom.posEnd;
 
-    const miterLimit = Math.max(a.geom.thickness, b.geom.thickness) * 3.5;
+      const miterLimit = Math.max(a.geom.thickness, b.geom.thickness) * 3.5;
 
-    // A 的左緣對接 B 的右緣
-    const hitLR = intersectLines(leftPtA, outDirA, rightPtB, outDirB);
-    // A 的右緣對接 B 的左緣
-    const hitRL = intersectLines(rightPtA, outDirA, leftPtB, outDirB);
+      // A 的左緣對接 B 的右緣
+      const hitLR = intersectLines(leftPtA, outDirA, rightPtB, outDirB);
+      // A 的右緣對接 B 的左緣
+      const hitRL = intersectLines(rightPtA, outDirA, leftPtB, outDirB);
 
-    if (hitLR && hitRL && distance(node, hitLR) <= miterLimit && distance(node, hitRL) <= miterLimit) {
-      if (a.atStart) {
-        a.geom.posStart = hitLR;
-        a.geom.negStart = hitRL;
-        a.geom.capStart = false;
-      } else {
-        a.geom.negEnd = hitLR;
-        a.geom.posEnd = hitRL;
-        a.geom.capEnd = false;
+      if (hitLR && hitRL && distance(node, hitLR) <= miterLimit && distance(node, hitRL) <= miterLimit) {
+        if (a.atStart) {
+          a.geom.posStart = hitLR;
+          a.geom.negStart = hitRL;
+          a.geom.capStart = false;
+        } else {
+          a.geom.negEnd = hitLR;
+          a.geom.posEnd = hitRL;
+          a.geom.capEnd = false;
+        }
+
+        if (b.atStart) {
+          b.geom.negStart = hitLR;
+          b.geom.posStart = hitRL;
+          b.geom.capStart = false;
+        } else {
+          b.geom.posEnd = hitLR;
+          b.geom.negEnd = hitRL;
+          b.geom.capEnd = false;
+        }
       }
+      continue;
+    }
 
-      if (b.atStart) {
-        b.geom.negStart = hitLR;
-        b.geom.posStart = hitRL;
-        b.geom.capStart = false;
-      } else {
-        b.geom.posEnd = hitLR;
-        b.geom.negEnd = hitRL;
-        b.geom.capEnd = false;
+    // 3 條以上交會（如 T 字隔間牆）：尋找共線直通的主牆對，消除接縫並將支牆切齊主牆面
+    const paired = new Set();
+    let mainHost = null;
+
+    for (let i = 0; i < list.length; i++) {
+      if (paired.has(i)) continue;
+      const a = list[i];
+      const outDirA = a.atStart ? a.geom.u : { x: -a.geom.u.x, y: -a.geom.u.y };
+      const leftPtA = a.atStart ? a.geom.posStart : a.geom.negEnd;
+      const rightPtA = a.atStart ? a.geom.negStart : a.geom.posEnd;
+
+      for (let j = i + 1; j < list.length; j++) {
+        if (paired.has(j)) continue;
+        const b = list[j];
+        const outDirB = b.atStart ? b.geom.u : { x: -b.geom.u.x, y: -b.geom.u.y };
+        const dot = outDirA.x * outDirB.x + outDirA.y * outDirB.y;
+        if (dot > -0.999) continue;
+
+        const leftPtB = b.atStart ? b.geom.posStart : b.geom.negEnd;
+        const rightPtB = b.atStart ? b.geom.negStart : b.geom.posEnd;
+        if (distance(leftPtA, rightPtB) <= 0.05 && distance(rightPtA, leftPtB) <= 0.05) {
+          paired.add(i);
+          paired.add(j);
+          if (a.atStart) a.geom.capStart = false;
+          else a.geom.capEnd = false;
+          if (b.atStart) b.geom.capStart = false;
+          else b.geom.capEnd = false;
+          if (!mainHost) {
+            mainHost = { a, outDirA, leftPtA, rightPtA };
+          }
+          break;
+        }
+      }
+    }
+
+    if (mainHost) {
+      const { a, outDirA, leftPtA, rightPtA } = mainHost;
+      const nLeftA = { x: -outDirA.y, y: outDirA.x };
+
+      for (let k = 0; k < list.length; k++) {
+        if (paired.has(k)) continue;
+        const br = list[k];
+        const outDirBr = br.atStart ? br.geom.u : { x: -br.geom.u.x, y: -br.geom.u.y };
+        const sideDot = outDirBr.x * nLeftA.x + outDirBr.y * nLeftA.y;
+        if (Math.abs(sideDot) < 0.05) continue;
+
+        const facePt = sideDot > 0 ? leftPtA : rightPtA;
+        const brLeftPt = br.atStart ? br.geom.posStart : br.geom.negEnd;
+        const brRightPt = br.atStart ? br.geom.negStart : br.geom.posEnd;
+        const miterLimit = Math.max(a.geom.thickness, br.geom.thickness) * 3.5;
+
+        const hitL = intersectLines(brLeftPt, outDirBr, facePt, outDirA);
+        const hitR = intersectLines(brRightPt, outDirBr, facePt, outDirA);
+        if (hitL && hitR && distance(node, hitL) <= miterLimit && distance(node, hitR) <= miterLimit) {
+          if (br.atStart) {
+            br.geom.posStart = hitL;
+            br.geom.negStart = hitR;
+            br.geom.capStart = false;
+          } else {
+            br.geom.negEnd = hitL;
+            br.geom.posEnd = hitR;
+            br.geom.capEnd = false;
+          }
+        }
       }
     }
   }

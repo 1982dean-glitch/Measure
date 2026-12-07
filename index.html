@@ -134,14 +134,30 @@
           </div>
         </div>
 
-        <!-- 方式 A：此牆門窗開口入口（極簡不增新模式） -->
+        <!-- 方式 A：此牆門窗開口與中段 T 字分支入口 -->
         <div class="wall-inline-block">
           <div class="wall-inline-head">
-            <span class="option-label">此牆門窗（單開門／拉門／窗戶）</span>
-            <button id="btnAddOpening" class="add-opening-btn" type="button">＋ 新增門窗</button>
+            <span class="option-label">門窗與分支</span>
+            <div class="wall-side-mini">
+              <button id="btnBranchWall" class="add-opening-btn branch-btn" type="button">┼ 中段分支</button>
+              <button id="btnAddOpening" class="add-opening-btn" type="button">＋ 新增門窗</button>
+            </div>
           </div>
           <div id="segOpeningsList" class="opening-chips-list"></div>
         </div>
+      </div>
+
+      <!-- 從牆中段分支（T 字隔間牆）時顯示 -->
+      <div id="branchMetaBox" class="check-meta-box hidden">
+        <div class="wall-inline-head">
+          <span class="option-label" id="branchAnchorLabel">距「起」牆角位置 (cm)</span>
+          <div class="wall-side-mini" id="branchAnchorGroup">
+            <button class="side-chip active" type="button" data-anchor="start">從起算</button>
+            <button class="side-chip" type="button" data-anchor="end">從終算</button>
+            <button id="btnBranchMid" class="side-chip" type="button">中點</button>
+          </div>
+        </div>
+        <p class="option-hint">確認後將此位置設為新起點，在畫布拖曳即可拉出 T 字隔間牆。</p>
       </div>
 
       <!-- 檢核線模式時才顯示：即時圖面距離與誤差預覽 -->

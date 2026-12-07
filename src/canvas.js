@@ -59,6 +59,7 @@ export class MeasureCanvas {
     this.pinchState = null;
     this.dragState = null;
     this.lastTapInfo = null;
+    this.branchPreview = null;
 
     this.bindEvents();
     this.resize();
@@ -73,6 +74,11 @@ export class MeasureCanvas {
 
   setShowCheckLines(show) {
     this.showCheckLines = show;
+    this.render();
+  }
+
+  setBranchPreview(preview) {
+    this.branchPreview = preview;
     this.render();
   }
 
@@ -676,7 +682,7 @@ export class MeasureCanvas {
       this.drawOpeningSymbol(ctx, og);
     }
 
-    // 4d. 若目前有選取牆線，於兩端顯示「起 / 終」徽章方便辨識門窗起算端點
+    // 4d. 若目前有選取牆線，於兩端顯示「起 / 終」徽章方便辨識門窗與分支起算端點
     if (this.store.selectedSegmentId) {
       const selSeg = project.segments.find((s) => s.id === this.store.selectedSegmentId);
       if (selSeg) {
@@ -684,6 +690,31 @@ export class MeasureCanvas {
         if (ep) {
           this.drawEndpointBadge(ctx, worldToScreen(ep.p1, this.view), '起', '#38bdf8');
           this.drawEndpointBadge(ctx, worldToScreen(ep.p2, this.view), '終', '#fbbf24');
+
+          // 正在輸入中段分支距離時，即時在牆線上顯示預覽分支圓點
+          if (this.branchPreview && this.branchPreview.segmentId === selSeg.id) {
+            const len = distance(ep.p1, ep.p2);
+            if (len > 1e-6) {
+              const t = Math.max(0, Math.min(1, this.branchPreview.offsetFromStartCm / len));
+              const bp = worldToScreen(
+                { x: ep.p1.x + (ep.p2.x - ep.p1.x) * t, y: ep.p1.y + (ep.p2.y - ep.p1.y) * t },
+                this.view
+              );
+              ctx.save();
+              ctx.beginPath();
+              ctx.arc(bp.x, bp.y, 11, 0, Math.PI * 2);
+              ctx.fillStyle = 'rgba(52, 211, 153, 0.25)';
+              ctx.fill();
+              ctx.lineWidth = 2;
+              ctx.strokeStyle = '#34d399';
+              ctx.stroke();
+              ctx.beginPath();
+              ctx.arc(bp.x, bp.y, 4.5, 0, Math.PI * 2);
+              ctx.fillStyle = '#34d399';
+              ctx.fill();
+              ctx.restore();
+            }
+          }
         }
       }
     }
