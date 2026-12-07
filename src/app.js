@@ -31,7 +31,16 @@ class MeasureApp {
     this.bindDom();
     this.initCanvas();
     this.bindUiEvents();
-    this.store.subscribe(() => this.syncUi());
+    this.lastHistoryLen = this.store.history.length;
+    this.setupSystemBackInterceptor();
+    this.store.subscribe(() => {
+      // 每新增一步可復原紀錄（必在使用者真實點擊互動內），推入一筆真實互動歷史節點以支援連續多次系統返回復原
+      if (this.store.history.length > this.lastHistoryLen) {
+        this.pushBackGuard();
+      }
+      this.lastHistoryLen = this.store.history.length;
+      this.syncUi();
+    });
     this.syncUi();
     this.registerServiceWorker();
   }
@@ -121,14 +130,88 @@ class MeasureApp {
       },
       onSelectCheckLine: (cl) => {
         this.openKeypadForEditCheckLine(cl);
-      },
-      onEdgeUndo: () => {
-        if (this.store.undo()) {
-          this.showToast('↶ 已返回上一步');
-        } else {
-          this.showToast('目前已無上一步可復原');
-        }
       }
+    });
+  }
+
+  // 攔截手機系統「返回上一頁」（螢幕邊緣右滑 / 返回鍵）轉為關閉視窗或上一步復原，避免誤跳出 App
+  setupSystemBackInterceptor() {
+    this.lastEmptyBackAt = 0;
+
+    this.pushBackGuard = () => {
+      try {
+        const curDepth = history.state && typeof history.state.depth === 'number' ? history.state.depth : 0;
+        // 控制堆疊上限避免過深，仍足以支援連續數十次上一步
+        if (curDepth >= 65) return;
+        history.pushState({ measureGuard: true, depth: curDepth + 1 }, '', window.location.href);
+      } catch (err) {
+        console.warn('pushState 略過：', err);
+      }
+    };
+
+    const ensureAtLeastOneGuard = () => {
+      if (!history.state || !history.state.measureGuard) {
+        this.pushBackGuard();
+      }
+    };
+
+    try {
+      if (!history.state || (!history.state.measureGuard && !history.state.measureBase)) {
+        history.replaceState({ measureBase: true, depth: 0 }, '', window.location.href);
+        history.pushState({ measureGuard: true, depth: 1 }, '', window.location.href);
+      } else if (history.state.measureBase) {
+        history.pushState({ measureGuard: true, depth: 1 }, '', window.location.href);
+      }
+    } catch (err) {
+      console.warn('初始化返回攔截略過：', err);
+      return;
+    }
+
+    // 每次真實觸控時確保至少有一層防跳出哨兵（符合 Chromium User Activation 規則）
+    window.addEventListener('pointerdown', ensureAtLeastOneGuard, { passive: true });
+
+    window.addEventListener('popstate', (e) => {
+      const depth = e.state && typeof e.state.depth === 'number' ? e.state.depth : 0;
+
+      // 1. 若有開啟的彈窗或抽屜，系統返回優先關閉它
+      if (this.keypadCtx) {
+        this.closeKeypad();
+        if (depth === 0) this.pushBackGuard();
+        return;
+      }
+      if (!this.el.checkListModal.classList.contains('hidden')) {
+        this.el.checkListModal.classList.add('hidden');
+        if (depth === 0) this.pushBackGuard();
+        return;
+      }
+      if (!this.el.projectModal.classList.contains('hidden')) {
+        this.el.projectModal.classList.add('hidden');
+        if (depth === 0) this.pushBackGuard();
+        return;
+      }
+
+      // 2. 在主畫布有可復原紀錄時：執行上一步（Undo）
+      if (this.store.canUndo) {
+        this.lastEmptyBackAt = 0;
+        this.store.undo();
+        this.showToast('↶ 已返回上一步');
+        if (depth === 0) this.pushBackGuard();
+        return;
+      }
+
+      // 3. 已無上一步可復原：2 秒內再滑一次返回才真正離開 App，防止誤退
+      const now = Date.now();
+      if (now - this.lastEmptyBackAt < 2000) {
+        if (depth > 0) {
+          history.go(-(depth + 1));
+        } else {
+          history.back();
+        }
+        return;
+      }
+      this.lastEmptyBackAt = now;
+      this.showToast('已無上一步（2 秒內再返回一次可離開）');
+      if (depth === 0) this.pushBackGuard();
     });
   }
 
@@ -381,6 +464,7 @@ class MeasureApp {
 
     this.renderKeypadValue();
     this.el.keypadModal.classList.remove('hidden');
+    if (this.pushBackGuard) this.pushBackGuard();
   }
 
   openKeypadForEditSegment(seg) {
@@ -401,6 +485,7 @@ class MeasureApp {
     this.updateResizeModeUi();
     this.renderKeypadValue();
     this.el.keypadModal.classList.remove('hidden');
+    if (this.pushBackGuard) this.pushBackGuard();
   }
 
   openKeypadForNewCheckLine(draft) {
@@ -428,6 +513,7 @@ class MeasureApp {
 
     this.renderKeypadValue();
     this.el.keypadModal.classList.remove('hidden');
+    if (this.pushBackGuard) this.pushBackGuard();
   }
 
   openKeypadForEditCheckLine(cl) {
@@ -452,6 +538,7 @@ class MeasureApp {
 
     this.renderKeypadValue();
     this.el.keypadModal.classList.remove('hidden');
+    if (this.pushBackGuard) this.pushBackGuard();
   }
 
   updateResizeModeUi() {
@@ -686,6 +773,7 @@ class MeasureApp {
     }
 
     this.el.checkListModal.classList.remove('hidden');
+    if (this.pushBackGuard) this.pushBackGuard();
   }
 
   // ==================== 專案管理與 DXF 匯出 ====================
@@ -732,6 +820,7 @@ class MeasureApp {
     }
 
     this.el.projectModal.classList.remove('hidden');
+    if (this.pushBackGuard) this.pushBackGuard();
   }
 
   exportDxf() {
