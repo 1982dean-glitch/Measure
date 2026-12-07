@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="108" fill="#0d131a"/>
+  <g stroke="#1f3145" stroke-width="4">
+    <line x1="96" y1="64" x2="96" y2="448"/>
+    <line x1="176" y1="64" x2="176" y2="448"/>
+    <line x1="256" y1="64" x2="256" y2="448"/>
+    <line x1="336" y1="64" x2="336" y2="448"/>
+    <line x1="416" y1="64" x2="416" y2="448"/>
+    <line x1="64" y1="96" x2="448" y2="96"/>
+    <line x1="64" y1="176" x2="448" y2="176"/>
+    <line x1="64" y1="256" x2="448" y2="256"/>
+    <line x1="64" y1="336" x2="448" y2="336"/>
+    <line x1="64" y1="416" x2="448" y2="416"/>
+  </g>
+  <!-- 空間輪廓與45度斜角 -->
+  <path d="M112 384 L384 384 L384 200 L304 120 L112 120 Z"
+        fill="rgba(56,189,248,0.12)" stroke="#38bdf8" stroke-width="18"
+        stroke-linejoin="round" stroke-linecap="round"/>
+  <!-- 十字/對角檢核虛線 -->
+  <line x1="112" y1="384" x2="384" y2="200" stroke="#34d399" stroke-width="10" stroke-dasharray="18 14" stroke-linecap="round"/>
+  <line x1="112" y1="252" x2="384" y2="252" stroke="#fbbf24" stroke-width="8" stroke-dasharray="14 14" stroke-linecap="round"/>
+  <!-- 節點圓點 -->
+  <circle cx="112" cy="384" r="16" fill="#f8fafc" stroke="#38bdf8" stroke-width="8"/>
+  <circle cx="384" cy="384" r="16" fill="#f8fafc" stroke="#38bdf8" stroke-width="8"/>
+  <circle cx="384" cy="200" r="16" fill="#f8fafc" stroke="#38bdf8" stroke-width="8"/>
+  <circle cx="304" cy="120" r="16" fill="#f8fafc" stroke="#38bdf8" stroke-width="8"/>
+  <circle cx="112" cy="120" r="16" fill="#f8fafc" stroke="#38bdf8" stroke-width="8"/>
+</svg>

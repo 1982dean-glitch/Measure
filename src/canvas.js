@@ -1,0 +1,787 @@
+// 手機觸控畫布與 LOD 渲染引擎（支援 1 cm ~ 4000 cm 無段縮放）
+import {
+  formatCm,
+  formatSignedCm,
+  degToRad,
+  radToDeg,
+  snapAngleDeg,
+  distance,
+  worldToScreen,
+  screenToWorld,
+  getNodeMap,
+  getSegmentEndpoints,
+  findNearestNode,
+  findNearestSegment,
+  findNearestCheckLine,
+  evaluateCheckLine,
+  snapCheckEndpoint,
+  computeProjectBounds,
+  chooseGridStepCm
+} from './geometry.js';
+
+export const MIN_SCALE = 0.04; // px/cm -> 360px 可顯示 9000 cm (> 4000 cm)
+export const MAX_SCALE = 80.0; // px/cm -> 1 cm 顯示為 80 px
+
+export class MeasureCanvas {
+  constructor(canvasEl, store, callbacks) {
+    this.canvas = canvasEl;
+    this.ctx = canvasEl.getContext('2d');
+    this.store = store;
+    this.cb = callbacks;
+
+    this.mode = 'draw'; // 'draw' | 'check' | 'pan'
+    this.showCheckLines = true;
+
+    this.width = 0;
+    this.height = 0;
+    this.dpr = Math.min(window.devicePixelRatio || 1, 3);
+
+    // 視口狀態：scale = px / cm，offsetX/offsetY 為世界原點 (0,0) 在螢幕的像素位置
+    this.view = {
+      scale: 1.0,
+      offsetX: 0,
+      offsetY: 0
+    };
+    this.hasInitializedView = false;
+
+    // 觸控與互動狀態
+    this.pointers = new Map();
+    this.pinchState = null;
+    this.dragState = null;
+
+    this.bindEvents();
+    this.resize();
+  }
+
+  setMode(mode) {
+    this.mode = mode;
+    this.dragState = null;
+    this.canvas.style.cursor = mode === 'pan' ? 'grab' : 'crosshair';
+    this.render();
+  }
+
+  setShowCheckLines(show) {
+    this.showCheckLines = show;
+    this.render();
+  }
+
+  bindEvents() {
+    window.addEventListener('resize', () => this.resize());
+
+    this.canvas.addEventListener('pointerdown', (e) => this.onPointerDown(e));
+    this.canvas.addEventListener('pointermove', (e) => this.onPointerMove(e));
+    this.canvas.addEventListener('pointerup', (e) => this.onPointerUp(e));
+    this.canvas.addEventListener('pointercancel', (e) => this.onPointerCancel(e));
+    this.canvas.addEventListener('wheel', (e) => this.onWheel(e), { passive: false });
+  }
+
+  resize() {
+    const rect = this.canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    this.width = rect.width;
+    this.height = rect.height;
+    this.dpr = Math.min(window.devicePixelRatio || 1, 3);
+    this.canvas.width = Math.round(this.width * this.dpr);
+    this.canvas.height = Math.round(this.height * this.dpr);
+
+    if (!this.hasInitializedView) {
+      this.view.offsetX = this.width * 0.25;
+      this.view.offsetY = this.height * 0.72;
+      this.view.scale = Math.max(0.6, Math.min(1.4, this.width / 360));
+      this.hasInitializedView = true;
+    }
+    this.render();
+    this.updateScaleHud();
+  }
+
+  zoomBy(factor, centerScreen = null) {
+    const cx = centerScreen ? centerScreen.x : this.width / 2;
+    const cy = centerScreen ? centerScreen.y : this.height / 2;
+    const worldBefore = screenToWorld({ x: cx, y: cy }, this.view);
+    const nextScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, this.view.scale * factor));
+    this.view.scale = nextScale;
+    this.view.offsetX = cx - worldBefore.x * nextScale;
+    this.view.offsetY = cy + worldBefore.y * nextScale;
+    this.render();
+    this.updateScaleHud();
+  }
+
+  fitToContent() {
+    const bounds = computeProjectBounds(this.store.project);
+    if (!bounds) {
+      this.view.scale = Math.max(0.6, Math.min(1.4, this.width / 360));
+      this.view.offsetX = this.width * 0.25;
+      this.view.offsetY = this.height * 0.72;
+      this.render();
+      this.updateScaleHud();
+      return;
+    }
+
+    const padX = Math.max(48, this.width * 0.14);
+    const padY = Math.max(64, this.height * 0.16);
+    const availW = Math.max(80, this.width - padX * 2);
+    const availH = Math.max(80, this.height - padY * 2);
+
+    const w = Math.max(bounds.width, 20);
+    const h = Math.max(bounds.height, 20);
+    const nextScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, Math.min(availW / w, availH / h)));
+
+    const midX = (bounds.minX + bounds.maxX) / 2;
+    const midY = (bounds.minY + bounds.maxY) / 2;
+    this.view.scale = nextScale;
+    this.view.offsetX = this.width / 2 - midX * nextScale;
+    this.view.offsetY = this.height / 2 + midY * nextScale;
+
+    this.render();
+    this.updateScaleHud();
+  }
+
+  updateScaleHud() {
+    if (this.cb && this.cb.onViewChange) {
+      const stepCm = chooseGridStepCm(this.view.scale);
+      const barPx = stepCm * this.view.scale;
+      this.cb.onViewChange({ scale: this.view.scale, stepCm, barPx });
+    }
+  }
+
+  getLocalPoint(e) {
+    const rect = this.canvas.getBoundingClientRect();
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  }
+
+  onWheel(e) {
+    e.preventDefault();
+    const pt = this.getLocalPoint(e);
+    const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+    this.zoomBy(factor, pt);
+  }
+
+  onPointerDown(e) {
+    if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
+    this.canvas.setPointerCapture(e.pointerId);
+    const pt = this.getLocalPoint(e);
+    this.pointers.set(e.pointerId, { x: pt.x, y: pt.y, pointerType: e.pointerType });
+
+    // 雙指進入縮放/平移模式，立刻取消單指草稿避免誤畫
+    if (this.pointers.size === 2) {
+      this.dragState = null;
+      const [pA, pB] = Array.from(this.pointers.values());
+      this.pinchState = {
+        startDist: Math.max(10, Math.hypot(pB.x - pA.x, pB.y - pA.y)),
+        startMid: { x: (pA.x + pB.x) / 2, y: (pA.y + pB.y) / 2 },
+        startView: { ...this.view }
+      };
+      this.render();
+      return;
+    }
+
+    if (this.pointers.size > 2) return;
+
+    const worldPt = screenToWorld(pt, this.view);
+    const project = this.store.project;
+
+    if (this.mode === 'pan') {
+      this.dragState = {
+        kind: 'pan',
+        pointerId: e.pointerId,
+        startScreen: pt,
+        lastScreen: pt,
+        moved: false
+      };
+      return;
+    }
+
+    if (this.mode === 'draw') {
+      // 判斷起點：若直接點到某既有節點則由該節點分支；否則若有啟用接續點則自動從上一條線終點接續
+      const nearNode = findNearestNode(worldPt, project, this.view, 28);
+      const nodeMap = getNodeMap(project);
+      let startNodeId = null;
+      let startWorld = worldPt;
+      let connectedFromActive = false;
+
+      if (nearNode) {
+        startNodeId = nearNode.node.id;
+        startWorld = { x: nearNode.node.x, y: nearNode.node.y };
+      } else if (this.store.activeNodeId && nodeMap.has(this.store.activeNodeId)) {
+        const activeNode = nodeMap.get(this.store.activeNodeId);
+        startNodeId = activeNode.id;
+        startWorld = { x: activeNode.x, y: activeNode.y };
+        connectedFromActive = true;
+      }
+
+      this.dragState = {
+        kind: 'draw',
+        pointerId: e.pointerId,
+        pointerType: e.pointerType,
+        downScreen: pt,
+        currentScreen: pt,
+        moved: false,
+        startNodeId,
+        startWorld,
+        connectedFromActive,
+        previewEndWorld: startWorld,
+        snappedAngleDeg: 0,
+        previewLengthCm: 0,
+        snapEndNode: null
+      };
+      this.render();
+      return;
+    }
+
+    if (this.mode === 'check') {
+      const startSnap = snapCheckEndpoint(worldPt, project, this.view, null, 0);
+      this.dragState = {
+        kind: 'check',
+        pointerId: e.pointerId,
+        pointerType: e.pointerType,
+        downScreen: pt,
+        currentScreen: pt,
+        moved: false,
+        startSnap,
+        endSnap: startSnap,
+        previewLengthCm: 0
+      };
+      this.render();
+    }
+  }
+
+  onPointerMove(e) {
+    if (!this.pointers.has(e.pointerId)) return;
+    const pt = this.getLocalPoint(e);
+    this.pointers.set(e.pointerId, { x: pt.x, y: pt.y, pointerType: e.pointerType });
+
+    // 雙指捏合縮放＋平移
+    if (this.pointers.size === 2 && this.pinchState) {
+      const [pA, pB] = Array.from(this.pointers.values());
+      const curDist = Math.max(10, Math.hypot(pB.x - pA.x, pB.y - pA.y));
+      const curMid = { x: (pA.x + pB.x) / 2, y: (pA.y + pB.y) / 2 };
+
+      const ratio = curDist / this.pinchState.startDist;
+      const nextScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, this.pinchState.startView.scale * ratio));
+      const startMidWorld = screenToWorld(this.pinchState.startMid, this.pinchState.startView);
+
+      this.view.scale = nextScale;
+      this.view.offsetX = curMid.x - startMidWorld.x * nextScale;
+      this.view.offsetY = curMid.y + startMidWorld.y * nextScale;
+
+      this.render();
+      this.updateScaleHud();
+      return;
+    }
+
+    if (!this.dragState || this.dragState.pointerId !== e.pointerId) return;
+
+    if (this.dragState.kind === 'pan') {
+      const dx = pt.x - this.dragState.lastScreen.x;
+      const dy = pt.y - this.dragState.lastScreen.y;
+      if (Math.hypot(pt.x - this.dragState.startScreen.x, pt.y - this.dragState.startScreen.y) > 5) {
+        this.dragState.moved = true;
+      }
+      this.view.offsetX += dx;
+      this.view.offsetY += dy;
+      this.dragState.lastScreen = pt;
+      this.render();
+      return;
+    }
+
+    const dragDistPx = Math.hypot(pt.x - this.dragState.downScreen.x, pt.y - this.dragState.downScreen.y);
+    if (dragDistPx > 12) this.dragState.moved = true;
+    this.dragState.currentScreen = pt;
+
+    // 觸控時略微上移偏移游標，避免手指擋住準星（僅用於非連續滑動或檢核線瞄準）
+    const touchOffsetY = this.dragState.pointerType === 'touch' ? -28 : 0;
+    const project = this.store.project;
+
+    if (this.dragState.kind === 'draw' && this.dragState.moved) {
+      const angleSnap = project.settings.angleSnapDeg;
+
+      // 向量方向：若從螢幕任意處滑動以自動接續上一條線，取手指位移向量；若從節點處拉出，結果亦一致
+      let rawDxWorld;
+      let rawDyWorld;
+      let rawTargetWorld;
+
+      if (this.dragState.connectedFromActive) {
+        const downWorld = screenToWorld(this.dragState.downScreen, this.view);
+        const curWorld = screenToWorld(pt, this.view);
+        rawDxWorld = curWorld.x - downWorld.x;
+        rawDyWorld = curWorld.y - downWorld.y;
+        rawTargetWorld = {
+          x: this.dragState.startWorld.x + rawDxWorld,
+          y: this.dragState.startWorld.y + rawDyWorld
+        };
+      } else {
+        const aimedPt = { x: pt.x, y: pt.y + touchOffsetY };
+        rawTargetWorld = screenToWorld(aimedPt, this.view);
+        rawDxWorld = rawTargetWorld.x - this.dragState.startWorld.x;
+        rawDyWorld = rawTargetWorld.y - this.dragState.startWorld.y;
+      }
+
+      const rawLen = Math.hypot(rawDxWorld, rawDyWorld);
+      const rawDeg = radToDeg(Math.atan2(rawDyWorld, rawDxWorld));
+      const snappedDeg = snapAngleDeg(rawDeg, angleSnap);
+      const rad = degToRad(snappedDeg);
+
+      let previewEndWorld = {
+        x: this.dragState.startWorld.x + Math.cos(rad) * rawLen,
+        y: this.dragState.startWorld.y + Math.sin(rad) * rawLen
+      };
+      let snapEndNode = null;
+
+      // 檢查預覽終點或手指指向是否接近既有節點（支援閉合房間）
+      const nearEnd = findNearestNode(previewEndWorld, project, this.view, 26, this.dragState.startNodeId);
+      if (nearEnd) {
+        snapEndNode = nearEnd.node;
+        previewEndWorld = { x: nearEnd.node.x, y: nearEnd.node.y };
+        this.dragState.snappedAngleDeg = radToDeg(
+          Math.atan2(previewEndWorld.y - this.dragState.startWorld.y, previewEndWorld.x - this.dragState.startWorld.x)
+        );
+      } else {
+        this.dragState.snappedAngleDeg = snappedDeg;
+      }
+
+      this.dragState.previewEndWorld = previewEndWorld;
+      this.dragState.previewLengthCm = distance(this.dragState.startWorld, previewEndWorld);
+      this.dragState.snapEndNode = snapEndNode;
+      this.render();
+      return;
+    }
+
+    if (this.dragState.kind === 'check' && this.dragState.moved) {
+      const aimedPt = { x: pt.x, y: pt.y + touchOffsetY };
+      const worldPt = screenToWorld(aimedPt, this.view);
+      const angleSnap = project.settings.angleSnapDeg;
+      const endSnap = snapCheckEndpoint(worldPt, project, this.view, this.dragState.startSnap.anchor, angleSnap);
+      this.dragState.endSnap = endSnap;
+      this.dragState.previewLengthCm = distance(this.dragState.startSnap.anchor, endSnap.anchor);
+      this.render();
+    }
+  }
+
+  onPointerUp(e) {
+    this.pointers.delete(e.pointerId);
+    if (this.pointers.size < 2) {
+      this.pinchState = null;
+    }
+
+    if (!this.dragState || this.dragState.pointerId !== e.pointerId) return;
+    const state = this.dragState;
+    this.dragState = null;
+
+    const pt = this.getLocalPoint(e);
+    const worldPt = screenToWorld(pt, this.view);
+
+    // 輕點（未拖曳）：選取既有檢核線、線段，或點節點設為下一個接續起點
+    if (!state.moved) {
+      this.handleTap(worldPt);
+      this.render();
+      return;
+    }
+
+    if (state.kind === 'draw' && state.previewLengthCm > 0.2) {
+      if (this.cb && this.cb.onFinishDrawSegment) {
+        this.cb.onFinishDrawSegment({
+          startNodeId: state.startNodeId,
+          startPoint: state.startWorld,
+          angleDeg: state.snappedAngleDeg,
+          approxLengthCm: state.previewLengthCm,
+          snapEndNodeId: state.snapEndNode ? state.snapEndNode.id : null
+        });
+      }
+    } else if (state.kind === 'check' && state.previewLengthCm > 0.2) {
+      if (this.cb && this.cb.onFinishDrawCheckLine) {
+        this.cb.onFinishDrawCheckLine({
+          start: state.startSnap.anchor,
+          end: state.endSnap.anchor,
+          computedLengthCm: state.previewLengthCm
+        });
+      }
+    }
+
+    this.render();
+  }
+
+  onPointerCancel(e) {
+    this.pointers.delete(e.pointerId);
+    if (this.pointers.size < 2) this.pinchState = null;
+    if (this.dragState && this.dragState.pointerId === e.pointerId) {
+      this.dragState = null;
+    }
+    this.render();
+  }
+
+  handleTap(worldPt) {
+    const project = this.store.project;
+
+    // 若在檢核模式或開啟顯示檢核線，先檢查是否點到檢核線
+    if (this.showCheckLines) {
+      const hitCheck = findNearestCheckLine(worldPt, project, this.view, 22);
+      if (hitCheck) {
+        this.store.selectedCheckLineId = hitCheck.checkLine.id;
+        this.store.selectedSegmentId = null;
+        if (this.cb && this.cb.onSelectCheckLine) {
+          this.cb.onSelectCheckLine(hitCheck.checkLine);
+        }
+        return;
+      }
+    }
+
+    // 畫線模式中點既有節點：快速切換接續起點（方便分支畫隔間）
+    if (this.mode === 'draw') {
+      const hitNode = findNearestNode(worldPt, project, this.view, 22);
+      if (hitNode) {
+        this.store.setActiveNode(hitNode.node.id);
+        if (this.cb && this.cb.onSelectNode) {
+          this.cb.onSelectNode(hitNode.node);
+        }
+        return;
+      }
+    }
+
+    // 點到既有牆線：開啟修改尺寸彈窗（支援雙模式：自動整體平移 vs 僅移終點）
+    const hitSeg = findNearestSegment(worldPt, project, this.view, 22);
+    if (hitSeg) {
+      this.store.selectedSegmentId = hitSeg.segment.id;
+      this.store.selectedCheckLineId = null;
+      if (this.cb && this.cb.onSelectSegment) {
+        this.cb.onSelectSegment(hitSeg.segment);
+      }
+      return;
+    }
+
+    // 點空白處取消選取
+    this.store.selectedSegmentId = null;
+    this.store.selectedCheckLineId = null;
+  }
+
+  // ==================== 繪圖渲染 ====================
+
+  render() {
+    const ctx = this.ctx;
+    if (!ctx || !this.width || !this.height) return;
+
+    ctx.save();
+    ctx.scale(this.dpr, this.dpr);
+
+    // 1. 背景
+    ctx.fillStyle = '#0d131a';
+    ctx.fillRect(0, 0, this.width, this.height);
+
+    // 2. 動態自適應格線
+    this.drawGrid(ctx);
+
+    const project = this.store.project;
+    const nodeMap = getNodeMap(project);
+
+    // 3. 空畫布新手引導提示
+    if (project.segments.length === 0 && !this.dragState) {
+      this.drawEmptyHint(ctx);
+    }
+
+    // 4. 繪製已丈量牆線段
+    for (const seg of project.segments) {
+      const ep = getSegmentEndpoints(seg, nodeMap);
+      if (!ep) continue;
+      const isSelected = seg.id === this.store.selectedSegmentId;
+      this.drawWallSegment(ctx, seg, ep.p1, ep.p2, isSelected);
+    }
+
+    // 5. 繪製空間十字線 / 對角檢核線
+    if (this.showCheckLines) {
+      for (const cl of project.checkLines || []) {
+        const ev = evaluateCheckLine(cl, project, nodeMap);
+        const isSelected = cl.id === this.store.selectedCheckLineId;
+        this.drawCheckLine(ctx, cl, ev, isSelected);
+      }
+    }
+
+    // 6. 繪製節點與啟用接續點光環
+    for (const node of project.nodes) {
+      const sp = worldToScreen(node, this.view);
+      const isActive = node.id === this.store.activeNodeId;
+
+      if (isActive && this.mode === 'draw') {
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, 13, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#38bdf8';
+        ctx.stroke();
+      }
+
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, isActive ? 5.5 : 4, 0, Math.PI * 2);
+      ctx.fillStyle = isActive ? '#38bdf8' : '#f8fafc';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#0d131a';
+      ctx.stroke();
+    }
+
+    // 7. 繪製拖曳預覽（牆線或檢核線）
+    if (this.dragState && this.dragState.moved) {
+      if (this.dragState.kind === 'draw') {
+        this.drawWallPreview(ctx, this.dragState);
+      } else if (this.dragState.kind === 'check') {
+        this.drawCheckPreview(ctx, this.dragState);
+      }
+    }
+
+    ctx.restore();
+  }
+
+  drawGrid(ctx) {
+    const stepCm = chooseGridStepCm(this.view.scale);
+    const majorStepCm = stepCm * 5;
+
+    const topLeftWorld = screenToWorld({ x: 0, y: 0 }, this.view);
+    const botRightWorld = screenToWorld({ x: this.width, y: this.height }, this.view);
+
+    const minX = Math.floor(topLeftWorld.x / stepCm) * stepCm;
+    const maxX = Math.ceil(botRightWorld.x / stepCm) * stepCm;
+    const minY = Math.floor(botRightWorld.y / stepCm) * stepCm;
+    const maxY = Math.ceil(topLeftWorld.y / stepCm) * stepCm;
+
+    // 防止極端情況格線過多
+    const countX = Math.min(200, Math.ceil((maxX - minX) / stepCm));
+    const countY = Math.min(200, Math.ceil((maxY - minY) / stepCm));
+
+    for (let i = 0; i <= countX; i++) {
+      const wx = minX + i * stepCm;
+      const sx = worldToScreen({ x: wx, y: 0 }, this.view).x;
+      const isOrigin = Math.abs(wx) < 1e-6;
+      const isMajor = Math.abs(wx % majorStepCm) < 1e-6;
+      ctx.beginPath();
+      ctx.moveTo(sx, 0);
+      ctx.lineTo(sx, this.height);
+      ctx.strokeStyle = isOrigin ? 'rgba(56,189,248,0.28)' : isMajor ? 'rgba(148,163,184,0.14)' : 'rgba(148,163,184,0.06)';
+      ctx.lineWidth = isOrigin ? 1.5 : 1;
+      ctx.stroke();
+    }
+
+    for (let j = 0; j <= countY; j++) {
+      const wy = minY + j * stepCm;
+      const sy = worldToScreen({ x: 0, y: wy }, this.view).y;
+      const isOrigin = Math.abs(wy) < 1e-6;
+      const isMajor = Math.abs(wy % majorStepCm) < 1e-6;
+      ctx.beginPath();
+      ctx.moveTo(0, sy);
+      ctx.lineTo(this.width, sy);
+      ctx.strokeStyle = isOrigin ? 'rgba(56,189,248,0.28)' : isMajor ? 'rgba(148,163,184,0.14)' : 'rgba(148,163,184,0.06)';
+      ctx.lineWidth = isOrigin ? 1.5 : 1;
+      ctx.stroke();
+    }
+  }
+
+  drawEmptyHint(ctx) {
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.72)';
+    ctx.font = '600 16px -apple-system, BlinkMacSystemFont, "Noto Sans TC", sans-serif';
+    ctx.fillText('在畫布上單指拖曳畫出第一條牆線', this.width / 2, this.height / 2 - 10);
+    ctx.font = '400 13px -apple-system, BlinkMacSystemFont, "Noto Sans TC", sans-serif';
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.52)';
+    ctx.fillText('放開後會自動拉直並輸入 cm 尺寸 · 雙指可縮放 1～4000 cm', this.width / 2, this.height / 2 + 16);
+    ctx.restore();
+  }
+
+  drawWallSegment(ctx, seg, p1, p2, isSelected) {
+    const s1 = worldToScreen(p1, this.view);
+    const s2 = worldToScreen(p2, this.view);
+    const screenLen = Math.hypot(s2.x - s1.x, s2.y - s1.y);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(s1.x, s1.y);
+    ctx.lineTo(s2.x, s2.y);
+    ctx.lineCap = 'round';
+    ctx.lineWidth = isSelected ? 4.5 : 3;
+    ctx.strokeStyle = isSelected ? '#fbbf24' : '#38bdf8';
+    ctx.stroke();
+
+    // LOD 防重疊：線段在螢幕投影超過 36px 才繪製尺寸標籤
+    if (screenLen >= 36 || isSelected) {
+      const label = formatCm(seg.length);
+      this.drawAlignedPillLabel(ctx, s1, s2, label, {
+        offsetPx: 16,
+        bg: isSelected ? 'rgba(251, 191, 36, 0.95)' : 'rgba(15, 23, 34, 0.88)',
+        border: isSelected ? '#fbbf24' : 'rgba(56, 189, 248, 0.45)',
+        fg: isSelected ? '#0d131a' : '#f8fafc'
+      });
+    }
+    ctx.restore();
+  }
+
+  drawCheckLine(ctx, cl, ev, isSelected) {
+    const s1 = worldToScreen(ev.p1, this.view);
+    const s2 = worldToScreen(ev.p2, this.view);
+    const screenLen = Math.hypot(s2.x - s1.x, s2.y - s1.y);
+
+    const colorMap = {
+      ok: '#34d399',
+      warn: '#fbbf24',
+      bad: '#f87171'
+    };
+    const strokeColor = isSelected ? '#ffffff' : colorMap[ev.status] || '#34d399';
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.setLineDash([7, 6]);
+    ctx.moveTo(s1.x, s1.y);
+    ctx.lineTo(s2.x, s2.y);
+    ctx.lineWidth = isSelected ? 3 : 2;
+    ctx.strokeStyle = strokeColor;
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 檢核線端點小菱形標記
+    for (const sp of [s1, s2]) {
+      ctx.beginPath();
+      ctx.moveTo(sp.x, sp.y - 4.5);
+      ctx.lineTo(sp.x + 4.5, sp.y);
+      ctx.lineTo(sp.x, sp.y + 4.5);
+      ctx.lineTo(sp.x - 4.5, sp.y);
+      ctx.closePath();
+      ctx.fillStyle = strokeColor;
+      ctx.fill();
+    }
+
+    if (screenLen >= 44 || isSelected) {
+      const diffStr = formatSignedCm(ev.diff);
+      const text = `${cl.label} ${formatCm(cl.measuredLength)} (Δ${diffStr})`;
+      this.drawAlignedPillLabel(ctx, s1, s2, text, {
+        offsetPx: -15,
+        bg: 'rgba(13, 19, 26, 0.9)',
+        border: strokeColor,
+        fg: strokeColor
+      });
+    }
+    ctx.restore();
+  }
+
+  drawWallPreview(ctx, state) {
+    const s1 = worldToScreen(state.startWorld, this.view);
+    const s2 = worldToScreen(state.previewEndWorld, this.view);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.setLineDash([6, 5]);
+    ctx.moveTo(s1.x, s1.y);
+    ctx.lineTo(s2.x, s2.y);
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = state.snapEndNode ? '#34d399' : '#fbbf24';
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 端點準星
+    ctx.beginPath();
+    ctx.arc(s2.x, s2.y, state.snapEndNode ? 11 : 6, 0, Math.PI * 2);
+    ctx.strokeStyle = state.snapEndNode ? '#34d399' : '#fbbf24';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    const degText = `${Math.round(state.snappedAngleDeg)}°`;
+    const snapText = state.snapEndNode ? ' · 吸附閉合' : '';
+    const info = `${degText} · 約 ${formatCm(state.previewLengthCm)} cm${snapText}`;
+    this.drawFloatingTag(ctx, s2.x, s2.y - 24, info, state.snapEndNode ? '#34d399' : '#fbbf24');
+    ctx.restore();
+  }
+
+  drawCheckPreview(ctx, state) {
+    const s1 = worldToScreen(state.startSnap.anchor, this.view);
+    const s2 = worldToScreen(state.endSnap.anchor, this.view);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.setLineDash([5, 5]);
+    ctx.moveTo(s1.x, s1.y);
+    ctx.lineTo(s2.x, s2.y);
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = '#34d399';
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    for (const sp of [s1, s2]) {
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, 8, 0, Math.PI * 2);
+      ctx.strokeStyle = '#34d399';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+
+    const info = `檢核 · 圖面 ${formatCm(state.previewLengthCm)} cm (${state.endSnap.label})`;
+    this.drawFloatingTag(ctx, s2.x, s2.y - 26, info, '#34d399');
+    ctx.restore();
+  }
+
+  drawAlignedPillLabel(ctx, s1, s2, text, { offsetPx, bg, border, fg }) {
+    const midX = (s1.x + s2.x) / 2;
+    const midY = (s1.y + s2.y) / 2;
+    let angle = Math.atan2(s2.y - s1.y, s2.x - s1.x);
+
+    // 防止文字上下顛倒
+    if (angle > Math.PI / 2 || angle < -Math.PI / 2) {
+      angle += Math.PI;
+    }
+
+    ctx.save();
+    ctx.translate(midX, midY);
+    ctx.rotate(angle);
+    ctx.translate(0, -offsetPx);
+
+    ctx.font = '600 12px -apple-system, BlinkMacSystemFont, "Noto Sans TC", sans-serif';
+    const textW = ctx.measureText(text).width;
+    const padX = 7;
+    const boxW = textW + padX * 2;
+    const boxH = 20;
+
+    ctx.fillStyle = bg;
+    ctx.strokeStyle = border;
+    ctx.lineWidth = 1;
+    this.roundRect(ctx, -boxW / 2, -boxH / 2, boxW, boxH, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = fg;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, 0, 0.5);
+    ctx.restore();
+  }
+
+  drawFloatingTag(ctx, x, y, text, borderColor) {
+    ctx.save();
+    ctx.font = '600 12px -apple-system, BlinkMacSystemFont, "Noto Sans TC", sans-serif';
+    const w = ctx.measureText(text).width + 16;
+    const h = 24;
+    const clampedX = Math.max(w / 2 + 8, Math.min(this.width - w / 2 - 8, x));
+    const clampedY = Math.max(24, y);
+
+    ctx.fillStyle = 'rgba(13, 19, 26, 0.94)';
+    ctx.strokeStyle = borderColor;
+    ctx.lineWidth = 1.5;
+    this.roundRect(ctx, clampedX - w / 2, clampedY - h / 2, w, h, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, clampedX, clampedY + 0.5);
+    ctx.restore();
+  }
+
+  roundRect(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+  }
+}

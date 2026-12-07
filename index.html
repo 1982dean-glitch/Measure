@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0d131a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Measure" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
+  <title>Measure — 現場丈量 2D 平面圖</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- 頂部狀態與快速工具列 -->
+    <header class="top-bar">
+      <button id="btnProjects" class="pill-btn project-pill" type="button" title="案場與專案管理">
+        <span class="dot-online"></span>
+        <span id="projectTitle" class="project-title">未命名空間</span>
+        <span class="chevron">▾</span>
+      </button>
+
+      <div class="top-actions">
+        <button id="btnUndo" class="icon-btn" type="button" title="復原" aria-label="復原">↶</button>
+        <button id="btnRedo" class="icon-btn" type="button" title="重做" aria-label="重做">↷</button>
+        <button id="btnFit" class="icon-btn" type="button" title="縮放至全圖" aria-label="縮放至全圖">⊡</button>
+        <button id="btnExportDxf" class="pill-btn accent-btn" type="button" title="匯出 AutoCAD DXF">DXF</button>
+      </div>
+    </header>
+
+    <!-- 主繪圖畫布 -->
+    <main class="canvas-stage">
+      <canvas id="measureCanvas"></canvas>
+
+      <!-- 左上角輕量狀態提示 -->
+      <div class="hud-top-left">
+        <div id="modeBadge" class="hud-chip">繪線模式 · 預設 45° · 單位 cm (0.0)</div>
+        <div id="toastBanner" class="toast-banner hidden"></div>
+      </div>
+
+      <!-- 右上角快速控制 -->
+      <div class="hud-top-right">
+        <button id="btnAngleSnap" class="hud-btn" type="button" title="切換轉折角度吸附">角度 45°</button>
+        <button id="btnDisconnect" class="hud-btn hidden" type="button" title="斷開與上一段的連續起點">斷開起點</button>
+        <button id="btnToggleChecks" class="hud-btn" type="button" title="顯示/隱藏檢核線">檢核顯示</button>
+      </div>
+
+      <!-- 左下角動態比例尺 -->
+      <div class="scale-hud" aria-hidden="true">
+        <div id="scaleLabel" class="scale-label">100.0 cm</div>
+        <div id="scaleBar" class="scale-bar" style="width: 80px;"></div>
+      </div>
+
+      <!-- 右下角縮放微調（單手輔助） -->
+      <div class="zoom-stack">
+        <button id="btnZoomIn" class="zoom-btn" type="button" aria-label="放大">＋</button>
+        <button id="btnZoomOut" class="zoom-btn" type="button" aria-label="縮小">－</button>
+      </div>
+    </main>
+
+    <!-- 底部主要操作列（大拇指好按區域） -->
+    <nav class="bottom-bar">
+      <button id="modeDraw" class="nav-btn active" type="button">
+        <span class="nav-icon">╱</span>
+        <span class="nav-label">畫牆線</span>
+      </button>
+      <button id="modeCheck" class="nav-btn" type="button">
+        <span class="nav-icon">✛</span>
+        <span class="nav-label">十字檢核</span>
+        <span id="checkCountBadge" class="badge hidden">0</span>
+      </button>
+      <button id="modePan" class="nav-btn" type="button">
+        <span class="nav-icon">✥</span>
+        <span class="nav-label">平移檢視</span>
+      </button>
+      <button id="btnCheckList" class="nav-btn" type="button">
+        <span class="nav-icon">☰</span>
+        <span class="nav-label">檢核表</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- 尺寸輸入大鍵盤彈窗（新增線段 / 修改線段 / 檢核線共用） -->
+  <div id="keypadModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="sheet-card keypad-card">
+      <div class="sheet-header">
+        <div>
+          <h2 id="keypadTitle" class="sheet-title">輸入線段尺寸</h2>
+          <p id="keypadSubtitle" class="sheet-subtitle">預設單位 cm，精度 0.0</p>
+        </div>
+        <button id="btnKeypadCancel" class="text-btn" type="button">取消</button>
+      </div>
+
+      <!-- 修改既有牆線時才顯示：雙模式切換（自動整體平移 vs 僅移終點） -->
+      <div id="resizeModeBox" class="option-box hidden">
+        <span class="option-label">調整方式</span>
+        <div class="segmented-control">
+          <button id="optShiftDownstream" class="seg-btn active" type="button" data-mode="shift_downstream">
+            自動整體平移
+          </button>
+          <button id="optMoveEndOnly" class="seg-btn" type="button" data-mode="move_end_only">
+            僅移動終點
+          </button>
+        </div>
+        <p id="resizeModeHint" class="option-hint">後續相連的線段將保持角度與長度整體平移。</p>
+      </div>
+
+      <!-- 檢核線模式時才顯示：即時圖面距離與誤差預覽 -->
+      <div id="checkMetaBox" class="check-meta-box hidden">
+        <div class="check-meta-row">
+          <div class="meta-cell">
+            <span class="meta-label">圖面計算</span>
+            <strong id="checkComputedVal">0.0 cm</strong>
+          </div>
+          <div class="meta-cell">
+            <span class="meta-label">檢核誤差 Δ</span>
+            <strong id="checkDiffVal">--</strong>
+          </div>
+        </div>
+        <input id="checkLabelInput" class="text-input" type="text" placeholder="檢核線標籤（例：十字-1、對角-1）" maxlength="24" />
+      </div>
+
+      <!-- 備註欄（修改線段或檢核線可選填） -->
+      <div id="noteRow" class="note-row hidden">
+        <input id="itemNoteInput" class="text-input" type="text" placeholder="備註（選填，如：電視牆、斜牆對角）" maxlength="40" />
+      </div>
+
+      <!-- 數值顯示區 -->
+      <div class="readout-box">
+        <span id="keypadValue" class="readout-value">0.0</span>
+        <span class="readout-unit">cm</span>
+      </div>
+
+      <!-- 大按鍵數字鍵盤 -->
+      <div class="keypad-grid">
+        <button class="key-btn" type="button" data-key="7">7</button>
+        <button class="key-btn" type="button" data-key="8">8</button>
+        <button class="key-btn" type="button" data-key="9">9</button>
+        <button class="key-btn fn-key" type="button" data-key="backspace">⌫</button>
+
+        <button class="key-btn" type="button" data-key="4">4</button>
+        <button class="key-btn" type="button" data-key="5">5</button>
+        <button class="key-btn" type="button" data-key="6">6</button>
+        <button class="key-btn fn-key" type="button" data-key="clear">C</button>
+
+        <button class="key-btn" type="button" data-key="1">1</button>
+        <button class="key-btn" type="button" data-key="2">2</button>
+        <button class="key-btn" type="button" data-key="3">3</button>
+        <button id="btnKeypadDelete" class="key-btn danger-key hidden" type="button">刪除</button>
+        <button id="btnKeypadZeroPad" class="key-btn fn-key" type="button" data-key="00">00</button>
+
+        <button class="key-btn" type="button" data-key="0">0</button>
+        <button class="key-btn" type="button" data-key=".">.</button>
+        <button id="btnKeypadConfirm" class="key-btn confirm-key span-2" type="button">確認套用</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 檢核線清單抽屜 -->
+  <div id="checkListModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="sheet-card list-card">
+      <div class="sheet-header">
+        <div>
+          <h2 class="sheet-title">空間十字 / 對角檢核表</h2>
+          <p class="sheet-subtitle">同一空間可加入多條十字線與斜向對角線進行誤差比對</p>
+        </div>
+        <button id="btnCloseCheckList" class="text-btn" type="button">關閉</button>
+      </div>
+
+      <div id="checkSummaryBar" class="summary-bar"></div>
+      <div id="checkListContainer" class="item-list"></div>
+
+      <div class="sheet-footer">
+        <button id="btnAddCheckFromList" class="primary-full-btn" type="button">＋ 新增十字 / 對角檢核線</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 案場 / 專案管理與匯出抽屜 -->
+  <div id="projectModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="sheet-card list-card">
+      <div class="sheet-header">
+        <div>
+          <h2 class="sheet-title">案場與檔案管理</h2>
+          <p class="sheet-subtitle">資料即時儲存於本機，支援離線使用與 AutoCAD DXF 匯出</p>
+        </div>
+        <button id="btnCloseProjectModal" class="text-btn" type="button">關閉</button>
+      </div>
+
+      <div class="project-actions-grid">
+        <button id="btnNewProject" class="action-tile" type="button">＋ 新增空白空間</button>
+        <button id="btnLoadSample" class="action-tile" type="button">載入範例平面</button>
+        <button id="btnModalExportDxf" class="action-tile accent-tile" type="button">匯出 AutoCAD (.dxf)</button>
+        <button id="btnExportJson" class="action-tile" type="button">匯出備份 (.json)</button>
+        <button id="btnImportJson" class="action-tile" type="button">匯入專案 (.json)</button>
+        <button id="btnClearCurrent" class="action-tile danger-tile" type="button">清空目前畫布</button>
+      </div>
+      <input id="jsonFileInput" type="file" accept=".json,application/json" class="hidden" />
+
+      <div class="section-divider">已儲存的空間</div>
+      <div id="projectListContainer" class="item-list"></div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>

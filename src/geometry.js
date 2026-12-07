@@ -1,0 +1,467 @@
+// 幾何、座標轉換、吸附與拓撲調整引擎（單位：cm，右手座標系 Y 向上）
+
+export const MIN_SEGMENT_CM = 0.1;
+export const MAX_SEGMENT_CM = 4000.0;
+export const MAX_CHECKLINE_CM = 6000.0;
+
+export function round1(value) {
+  return Math.round(value * 10) / 10;
+}
+
+export function formatCm(value) {
+  if (!Number.isFinite(value)) return '0.0';
+  return round1(value).toFixed(1);
+}
+
+export function formatSignedCm(value) {
+  if (!Number.isFinite(value)) return '0.0';
+  const r = round1(value);
+  if (Math.abs(r) < 0.05) return '0.0';
+  return `${r > 0 ? '+' : ''}${r.toFixed(1)}`;
+}
+
+export function normalizeDeg(deg) {
+  let a = deg % 360;
+  if (a < 0) a += 360;
+  if (Math.abs(a - 360) < 1e-9 || Math.abs(a) < 1e-9) return 0;
+  return a;
+}
+
+export function snapAngleDeg(rawDeg, snapDeg) {
+  const norm = normalizeDeg(rawDeg);
+  if (!snapDeg || snapDeg <= 0) return norm;
+  return normalizeDeg(Math.round(norm / snapDeg) * snapDeg);
+}
+
+export function degToRad(deg) {
+  return (deg * Math.PI) / 180;
+}
+
+export function radToDeg(rad) {
+  return normalizeDeg((rad * 180) / Math.PI);
+}
+
+export function distance(p1, p2) {
+  return Math.hypot(p2.x - p1.x, p2.y - p1.y);
+}
+
+export function worldToScreen(pt, view) {
+  return {
+    x: view.offsetX + pt.x * view.scale,
+    y: view.offsetY - pt.y * view.scale
+  };
+}
+
+export function screenToWorld(pt, view) {
+  return {
+    x: (pt.x - view.offsetX) / view.scale,
+    y: (view.offsetY - pt.y) / view.scale
+  };
+}
+
+export function getNodeMap(project) {
+  const map = new Map();
+  for (const n of project.nodes) {
+    map.set(n.id, n);
+  }
+  return map;
+}
+
+export function getSegmentEndpoints(seg, nodeMap) {
+  const p1 = nodeMap.get(seg.startNodeId);
+  const p2 = nodeMap.get(seg.endNodeId);
+  if (!p1 || !p2) return null;
+  return { p1, p2 };
+}
+
+// 點到線段最近投影點（回傳世界座標、參數 t ∈ [0,1]、世界距離）
+export function projectPointToSegment(pt, p1, p2) {
+  const dx = p2.x - p1.x;
+  const dy = p2.y - p1.y;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-12) {
+    return { x: p1.x, y: p1.y, t: 0, dist: distance(pt, p1) };
+  }
+  let t = ((pt.x - p1.x) * dx + (pt.y - p1.y) * dy) / lenSq;
+  t = Math.max(0, Math.min(1, t));
+  const x = p1.x + dx * t;
+  const y = p1.y + dy * t;
+  return { x, y, t, dist: Math.hypot(pt.x - x, pt.y - y) };
+}
+
+// 射線（由 origin 沿 angleDeg 方向）與線段 p1-p2 的交點
+export function intersectRayWithSegment(origin, angleDeg, p1, p2) {
+  const rad = degToRad(angleDeg);
+  const rx = Math.cos(rad);
+  const ry = Math.sin(rad);
+  const sx = p2.x - p1.x;
+  const sy = p2.y - p1.y;
+  const denom = rx * sy - ry * sx;
+  if (Math.abs(denom) < 1e-9) return null;
+  const qpx = p1.x - origin.x;
+  const qpy = p1.y - origin.y;
+  const u = (qpx * sy - qpy * sx) / denom; // 射線參數
+  const t = (qpx * ry - qpy * rx) / denom; // 線段參數
+  if (u <= 0 || t < 0 || t > 1) return null;
+  return {
+    x: p1.x + sx * t,
+    y: p1.y + sy * t,
+    t,
+    rayDist: u
+  };
+}
+
+// 尋找螢幕半徑內最近的既有節點
+export function findNearestNode(worldPt, project, view, thresholdPx = 28, excludeNodeId = null) {
+  const maxWorldDist = thresholdPx / view.scale;
+  let best = null;
+  let bestDist = maxWorldDist;
+  for (const n of project.nodes) {
+    if (excludeNodeId && n.id === excludeNodeId) continue;
+    const d = distance(worldPt, n);
+    if (d <= bestDist) {
+      bestDist = d;
+      best = n;
+    }
+  }
+  return best ? { node: best, dist: bestDist } : null;
+}
+
+// 尋找螢幕半徑內最近的線段及投影點
+export function findNearestSegment(worldPt, project, view, thresholdPx = 22) {
+  const maxWorldDist = thresholdPx / view.scale;
+  const nodeMap = getNodeMap(project);
+  let best = null;
+  let bestDist = maxWorldDist;
+  for (const seg of project.segments) {
+    const ep = getSegmentEndpoints(seg, nodeMap);
+    if (!ep) continue;
+    const proj = projectPointToSegment(worldPt, ep.p1, ep.p2);
+    if (proj.dist <= bestDist) {
+      bestDist = proj.dist;
+      best = { segment: seg, ...proj };
+    }
+  }
+  return best;
+}
+
+// 尋找螢幕半徑內最近的檢核線
+export function findNearestCheckLine(worldPt, project, view, thresholdPx = 22) {
+  const maxWorldDist = thresholdPx / view.scale;
+  let best = null;
+  let bestDist = maxWorldDist;
+  for (const cl of project.checkLines || []) {
+    const ev = evaluateCheckLine(cl, project);
+    const proj = projectPointToSegment(worldPt, ev.p1, ev.p2);
+    if (proj.dist <= bestDist) {
+      bestDist = proj.dist;
+      best = { checkLine: cl, evaluation: ev, ...proj };
+    }
+  }
+  return best;
+}
+
+// 解析檢核線錨點之即時世界座標
+export function resolveAnchor(anchor, project, nodeMap = null) {
+  const nMap = nodeMap || getNodeMap(project);
+  if (anchor.type === 'node' && anchor.nodeId) {
+    const node = nMap.get(anchor.nodeId);
+    if (node) return { x: node.x, y: node.y };
+  }
+  if (anchor.type === 'segment' && anchor.segmentId) {
+    const seg = project.segments.find((s) => s.id === anchor.segmentId);
+    if (seg) {
+      const ep = getSegmentEndpoints(seg, nMap);
+      if (ep) {
+        const t = typeof anchor.t === 'number' ? Math.max(0, Math.min(1, anchor.t)) : 0.5;
+        return {
+          x: ep.p1.x + (ep.p2.x - ep.p1.x) * t,
+          y: ep.p1.y + (ep.p2.y - ep.p1.y) * t
+        };
+      }
+    }
+  }
+  return { x: anchor.x, y: anchor.y };
+}
+
+// 計算單條檢核線的圖面長度、誤差與狀態燈號
+export function evaluateCheckLine(checkLine, project, nodeMap = null) {
+  const p1 = resolveAnchor(checkLine.start, project, nodeMap);
+  const p2 = resolveAnchor(checkLine.end, project, nodeMap);
+  const computedLength = distance(p1, p2);
+  const diff = round1(checkLine.measuredLength - computedLength);
+  const absDiff = Math.abs(diff);
+  let status = 'ok';
+  if (absDiff > 3.0) status = 'bad';
+  else if (absDiff > 1.0) status = 'warn';
+  return { p1, p2, computedLength, diff, absDiff, status };
+}
+
+// 同步更新所有檢核線快取座標（供匯出 JSON / DXF 使用）
+export function syncCheckLines(project) {
+  const nodeMap = getNodeMap(project);
+  for (const cl of project.checkLines || []) {
+    const p1 = resolveAnchor(cl.start, project, nodeMap);
+    const p2 = resolveAnchor(cl.end, project, nodeMap);
+    cl.start.x = p1.x;
+    cl.start.y = p1.y;
+    cl.end.x = p2.x;
+    cl.end.y = p2.y;
+  }
+}
+
+// 計算檢核線端點吸附結果（優先牆角節點，其次牆線段（支援正交十字射線吸附），最後自由點）
+export function snapCheckEndpoint(worldPt, project, view, startAnchorWorld = null, angleSnapDegVal = 45) {
+  // 1. 優先吸附既有節點（斜牆對角線檢核）
+  const nearNode = findNearestNode(worldPt, project, view, 26);
+  if (nearNode) {
+    return {
+      anchor: {
+        type: 'node',
+        nodeId: nearNode.node.id,
+        segmentId: null,
+        t: null,
+        x: nearNode.node.x,
+        y: nearNode.node.y
+      },
+      snapKind: 'node',
+      label: '吸附牆角'
+    };
+  }
+
+  // 2. 吸附既有牆線段（對牆十字線檢核）
+  const nearSeg = findNearestSegment(worldPt, project, view, 24);
+  if (nearSeg) {
+    // 若已有起點且開啟角度吸附，檢查吸附角射線是否剛好與該牆線相交於手指附近
+    if (startAnchorWorld && angleSnapDegVal > 0) {
+      const nodeMap = getNodeMap(project);
+      const ep = getSegmentEndpoints(nearSeg.segment, nodeMap);
+      if (ep) {
+        const rawAngle = radToDeg(Math.atan2(worldPt.y - startAnchorWorld.y, worldPt.x - startAnchorWorld.x));
+        const snappedDeg = snapAngleDeg(rawAngle, angleSnapDegVal);
+        const hit = intersectRayWithSegment(startAnchorWorld, snappedDeg, ep.p1, ep.p2);
+        if (hit && distance(hit, worldPt) <= 28 / view.scale) {
+          return {
+            anchor: {
+              type: 'segment',
+              nodeId: null,
+              segmentId: nearSeg.segment.id,
+              t: hit.t,
+              x: hit.x,
+              y: hit.y
+            },
+            snapKind: 'segment-ortho',
+            snappedDeg,
+            label: `${snappedDeg}° 吸附牆線`
+          };
+        }
+      }
+    }
+    return {
+      anchor: {
+        type: 'segment',
+        nodeId: null,
+        segmentId: nearSeg.segment.id,
+        t: nearSeg.t,
+        x: nearSeg.x,
+        y: nearSeg.y
+      },
+      snapKind: 'segment',
+      label: '吸附牆線'
+    };
+  }
+
+  // 3. 自由位置
+  return {
+    anchor: {
+      type: 'free',
+      nodeId: null,
+      segmentId: null,
+      t: null,
+      x: worldPt.x,
+      y: worldPt.y
+    },
+    snapKind: 'free',
+    label: '自由點'
+  };
+}
+
+/**
+ * 修改線段長度（支援雙模式）
+ * @param {object} project 專案資料
+ * @param {string} segmentId 目標線段 ID
+ * @param {number} newLengthCm 新長度（cm）
+ * @param {'shift_downstream' | 'move_end_only'} mode 調整方式
+ */
+export function resizeSegmentInProject(project, segmentId, newLengthCm, mode = 'shift_downstream') {
+  const segIndex = project.segments.findIndex((s) => s.id === segmentId);
+  if (segIndex < 0) return { ok: false, message: '找不到線段' };
+
+  const seg = project.segments[segIndex];
+  const nodeMap = getNodeMap(project);
+  const startNode = nodeMap.get(seg.startNodeId);
+  const endNode = nodeMap.get(seg.endNodeId);
+  if (!startNode || !endNode) return { ok: false, message: '節點遺失' };
+
+  const curDist = distance(startNode, endNode);
+  let ux;
+  let uy;
+  if (curDist > 1e-6) {
+    ux = (endNode.x - startNode.x) / curDist;
+    uy = (endNode.y - startNode.y) / curDist;
+  } else {
+    const rad = degToRad(seg.angleDeg || 0);
+    ux = Math.cos(rad);
+    uy = Math.sin(rad);
+  }
+
+  const targetX = startNode.x + ux * newLengthCm;
+  const targetY = startNode.y + uy * newLengthCm;
+  const dx = targetX - endNode.x;
+  const dy = targetY - endNode.y;
+
+  const movedNodeIds = new Set();
+
+  if (mode === 'move_end_only') {
+    endNode.x = targetX;
+    endNode.y = targetY;
+    movedNodeIds.add(endNode.id);
+  } else {
+    // 自動整體平移下游節點：建立不含目前線段的鄰接圖
+    const adj = new Map();
+    for (const n of project.nodes) adj.set(n.id, []);
+    for (const s of project.segments) {
+      if (s.id === segmentId) continue;
+      if (adj.has(s.startNodeId) && adj.has(s.endNodeId)) {
+        adj.get(s.startNodeId).push(s.endNodeId);
+        adj.get(s.endNodeId).push(s.startNodeId);
+      }
+    }
+
+    // 先檢查移除目標線段後，endNode 與 startNode 是否仍然連通（閉合迴圈）
+    const visitedFromEnd = new Set([endNode.id]);
+    const queue = [endNode.id];
+    let isClosedLoop = false;
+    while (queue.length > 0) {
+      const curr = queue.shift();
+      for (const next of adj.get(curr) || []) {
+        if (next === startNode.id) {
+          isClosedLoop = true;
+          continue;
+        }
+        if (!visitedFromEnd.has(next)) {
+          visitedFromEnd.add(next);
+          queue.push(next);
+        }
+      }
+    }
+
+    if (!isClosedLoop) {
+      // 開放折線或分支：endNode 所屬整塊下游連通元件全部整體平移
+      for (const nid of visitedFromEnd) {
+        const n = nodeMap.get(nid);
+        if (n) {
+          n.x += dx;
+          n.y += dy;
+          movedNodeIds.add(nid);
+        }
+      }
+    } else {
+      // 閉合迴圈：保留上游節點（含 startNode 及在其之前繪製的節點），僅平移下游節點
+      const anchoredUpstream = new Set([startNode.id]);
+      for (let i = 0; i < segIndex; i++) {
+        anchoredUpstream.add(project.segments[i].startNodeId);
+        anchoredUpstream.add(project.segments[i].endNodeId);
+      }
+      anchoredUpstream.delete(endNode.id);
+
+      const shiftSet = new Set([endNode.id]);
+      const q2 = [endNode.id];
+      while (q2.length > 0) {
+        const curr = q2.shift();
+        for (const next of adj.get(curr) || []) {
+          if (anchoredUpstream.has(next) || shiftSet.has(next)) continue;
+          shiftSet.add(next);
+          q2.push(next);
+        }
+      }
+
+      for (const nid of shiftSet) {
+        const n = nodeMap.get(nid);
+        if (n) {
+          n.x += dx;
+          n.y += dy;
+          movedNodeIds.add(nid);
+        }
+      }
+    }
+  }
+
+  // 更新目標線段與受影響線段的長度與角度
+  seg.length = round1(newLengthCm);
+  seg.angleDeg = radToDeg(Math.atan2(endNode.y - startNode.y, endNode.x - startNode.x));
+
+  let affectedOthers = 0;
+  for (const s of project.segments) {
+    if (s.id === segmentId) continue;
+    const mStart = movedNodeIds.has(s.startNodeId);
+    const mEnd = movedNodeIds.has(s.endNodeId);
+    // 只有一端移動、另一端固定時，該線段的長度與角度會改變
+    if (mStart !== mEnd) {
+      const p1 = nodeMap.get(s.startNodeId);
+      const p2 = nodeMap.get(s.endNodeId);
+      if (p1 && p2) {
+        s.length = round1(distance(p1, p2));
+        s.angleDeg = radToDeg(Math.atan2(p2.y - p1.y, p2.x - p1.x));
+        affectedOthers += 1;
+      }
+    }
+  }
+
+  syncCheckLines(project);
+
+  return {
+    ok: true,
+    movedCount: movedNodeIds.size,
+    affectedOthers
+  };
+}
+
+// 計算整個圖面所有幾何物件（節點 + 檢核線）的世界座標邊界盒
+export function computeProjectBounds(project) {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  for (const n of project.nodes) {
+    minX = Math.min(minX, n.x);
+    minY = Math.min(minY, n.y);
+    maxX = Math.max(maxX, n.x);
+    maxY = Math.max(maxY, n.y);
+  }
+  const nodeMap = getNodeMap(project);
+  for (const cl of project.checkLines || []) {
+    const p1 = resolveAnchor(cl.start, project, nodeMap);
+    const p2 = resolveAnchor(cl.end, project, nodeMap);
+    minX = Math.min(minX, p1.x, p2.x);
+    minY = Math.min(minY, p1.y, p2.y);
+    maxX = Math.max(maxX, p1.x, p2.x);
+    maxY = Math.max(maxY, p1.y, p2.y);
+  }
+
+  if (!Number.isFinite(minX)) return null;
+  return { minX, minY, maxX, maxY, width: maxX - minX, height: maxY - minY };
+}
+
+// 計算動態自適應參考格線間距（cm），涵蓋 1 cm ~ 4000 cm
+export function chooseGridStepCm(scalePxPerCm) {
+  const candidates = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
+  const minSpacingPx = 34;
+  for (const step of candidates) {
+    if (step * scalePxPerCm >= minSpacingPx) {
+      return step;
+    }
+  }
+  return 1000;
+}

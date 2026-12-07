@@ -1,0 +1,230 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://measure.local/schemas/floorplan.schema.json",
+  "title": "Measure FloorPlan Project",
+  "description": "手機現場丈量 2D 平面圖專案資料格式（預設單位 cm，顯示精度 0.0，預留牆厚、門窗、家具、天花與梁擴充欄位）",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "id",
+    "name",
+    "createdAt",
+    "updatedAt",
+    "settings",
+    "nodes",
+    "segments"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "1.0.0"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "專案或空間名稱"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updatedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "settings": {
+      "type": "object",
+      "required": ["unit", "displayPrecision", "angleSnapDeg", "cumulativeDimension"],
+      "properties": {
+        "unit": {
+          "type": "string",
+          "enum": ["cm"],
+          "default": "cm",
+          "description": "長度單位，預設為公分"
+        },
+        "displayPrecision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2,
+          "default": 1,
+          "description": "顯示與輸入小數位數（1 代表 0.0）"
+        },
+        "angleSnapDeg": {
+          "type": "number",
+          "enum": [0, 15, 45, 90],
+          "default": 45,
+          "description": "轉折吸附角度，預設每 45 度；0 代表自由角度"
+        },
+        "cumulativeDimension": {
+          "type": "boolean",
+          "default": false,
+          "description": "是否累計尺寸（v0.1 預設為 false）"
+        },
+        "minSegmentLengthCm": {
+          "type": "number",
+          "default": 1.0
+        },
+        "maxCanvasRangeCm": {
+          "type": "number",
+          "default": 4000.0
+        }
+      },
+      "additionalProperties": false
+    },
+    "nodes": {
+      "type": "array",
+      "description": "圖面端點集合（右手座標系：X 向右為正，Y 向上為正，單位 cm）",
+      "items": {
+        "type": "object",
+        "required": ["id", "x", "y"],
+        "properties": {
+          "id": { "type": "string" },
+          "x": { "type": "number", "description": "X 座標（cm，雙精度浮點數）" },
+          "y": { "type": "number", "description": "Y 座標（cm，雙精度浮點數）" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "segments": {
+      "type": "array",
+      "description": "丈量線段集合",
+      "items": {
+        "type": "object",
+        "required": ["id", "startNodeId", "endNodeId", "length", "angleDeg", "layer"],
+        "properties": {
+          "id": { "type": "string" },
+          "startNodeId": { "type": "string" },
+          "endNodeId": { "type": "string" },
+          "length": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 4000.0,
+            "description": "使用者輸入的單段長度（cm，精度 0.0）"
+          },
+          "angleDeg": {
+            "type": "number",
+            "minimum": 0,
+            "exclusiveMaximum": 360,
+            "description": "方向角（0 度為正右方，逆時針為正）"
+          },
+          "layer": {
+            "type": "string",
+            "default": "A-WALL-MEAS",
+            "description": "對應 AutoCAD 圖層名稱"
+          },
+          "note": {
+            "type": "string",
+            "default": "",
+            "description": "現場備註"
+          },
+          "wall": {
+            "type": ["object", "null"],
+            "default": null,
+            "description": "[未來擴充] 牆厚定義（v0.1 固定為 null）",
+            "properties": {
+              "thicknessCm": { "type": "number", "exclusiveMinimum": 0 },
+              "offsetSide": { "type": "string", "enum": ["left", "right", "center"] },
+              "material": { "type": "string" }
+            }
+          },
+          "openings": {
+            "type": "array",
+            "default": [],
+            "description": "[未來擴充] 門窗開口定義（v0.1 固定為空陣列）",
+            "items": {
+              "type": "object",
+              "required": ["id", "kind", "offsetFromStartCm", "widthCm"],
+              "properties": {
+                "id": { "type": "string" },
+                "kind": { "type": "string", "enum": ["door", "window", "opening"] },
+                "offsetFromStartCm": { "type": "number", "minimum": 0 },
+                "widthCm": { "type": "number", "exclusiveMinimum": 0 },
+                "heightCm": { "type": "number", "exclusiveMinimum": 0 },
+                "sillHeightCm": { "type": "number", "minimum": 0 },
+                "swingDirection": { "type": "string" }
+              }
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "checkLines": {
+      "type": "array",
+      "default": [],
+      "description": "空間十字線／對角線檢核尺寸集合（同一空間可有多條，用於檢核斜牆與閉合精度）",
+      "items": {
+        "type": "object",
+        "required": ["id", "start", "end", "measuredLength", "layer"],
+        "properties": {
+          "id": { "type": "string" },
+          "label": { "type": "string", "default": "", "description": "檢核線名稱，例如 十字-1、對角-1" },
+          "start": {
+            "type": "object",
+            "required": ["type", "x", "y"],
+            "properties": {
+              "type": { "type": "string", "enum": ["node", "segment", "free"] },
+              "nodeId": { "type": ["string", "null"] },
+              "segmentId": { "type": ["string", "null"] },
+              "t": { "type": ["number", "null"], "minimum": 0, "maximum": 1, "description": "在線段上的相對位置比例 0~1" },
+              "x": { "type": "number" },
+              "y": { "type": "number" }
+            }
+          },
+          "end": {
+            "type": "object",
+            "required": ["type", "x", "y"],
+            "properties": {
+              "type": { "type": "string", "enum": ["node", "segment", "free"] },
+              "nodeId": { "type": ["string", "null"] },
+              "segmentId": { "type": ["string", "null"] },
+              "t": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+              "x": { "type": "number" },
+              "y": { "type": "number" }
+            }
+          },
+          "measuredLength": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 6000.0,
+            "description": "現場實測十字線／對角線長度（cm，精度 0.0）"
+          },
+          "layer": {
+            "type": "string",
+            "default": "A-CHECK",
+            "description": "對應 AutoCAD 檢核線圖層"
+          },
+          "note": { "type": "string", "default": "" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "extensions": {
+      "type": "object",
+      "description": "[未來擴充] 空間元素容器（v0.1 預留空陣列）",
+      "properties": {
+        "furniture": {
+          "type": "array",
+          "default": [],
+          "description": "[未來擴充] 現有家具清單"
+        },
+        "ceilings": {
+          "type": "array",
+          "default": [],
+          "description": "[未來擴充] 天花板區域與高程清單"
+        },
+        "beams": {
+          "type": "array",
+          "default": [],
+          "description": "[未來擴充] 結構梁清單"
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": false
+}

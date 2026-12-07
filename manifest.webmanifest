@@ -1,0 +1,33 @@
+{
+  "id": "./",
+  "name": "Measure 現場丈量平面圖",
+  "short_name": "Measure",
+  "description": "手機現場 2D 平面圖丈量工具，支援自動拉直、45° 吸附、十字檢核線與 AutoCAD DXF 匯出",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0d131a",
+  "theme_color": "#0d131a",
+  "lang": "zh-Hant-TW",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

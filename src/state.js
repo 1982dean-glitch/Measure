@@ -1,0 +1,551 @@
+// 專案狀態管理、本機自動存檔與 Undo / Redo 歷史紀錄
+import {
+  round1,
+  degToRad,
+  radToDeg,
+  distance,
+  getNodeMap,
+  resizeSegmentInProject,
+  syncCheckLines
+} from './geometry.js';
+
+const STORAGE_KEY = 'measure_pwa_store_v1';
+const MAX_HISTORY = 60;
+
+let uidCounter = 0;
+function makeId(prefix) {
+  uidCounter += 1;
+  return `${prefix}-${Date.now().toString(36)}-${uidCounter.toString(36)}`;
+}
+
+function deepClone(obj) {
+  return JSON.parse(JSON.stringify(obj));
+}
+
+export function createEmptyProject(name = '新丈量空間') {
+  const now = new Date().toISOString();
+  return {
+    schemaVersion: '1.0.0',
+    id: makeId('proj'),
+    name,
+    createdAt: now,
+    updatedAt: now,
+    settings: {
+      unit: 'cm',
+      displayPrecision: 1,
+      angleSnapDeg: 45,
+      cumulativeDimension: false,
+      minSegmentLengthCm: 1.0,
+      maxCanvasRangeCm: 4000.0
+    },
+    nodes: [],
+    segments: [],
+    checkLines: [],
+    extensions: {
+      furniture: [],
+      ceilings: [],
+      beams: []
+    }
+  };
+}
+
+export function createSampleProject() {
+  const now = new Date().toISOString();
+  return {
+    schemaVersion: '1.0.0',
+    id: makeId('proj'),
+    name: '範例 - 帶 45° 斜角客廳',
+    createdAt: now,
+    updatedAt: now,
+    settings: {
+      unit: 'cm',
+      displayPrecision: 1,
+      angleSnapDeg: 45,
+      cumulativeDimension: false,
+      minSegmentLengthCm: 1.0,
+      maxCanvasRangeCm: 4000.0
+    },
+    nodes: [
+      { id: 'n1', x: 0.0, y: 0.0 },
+      { id: 'n2', x: 420.5, y: 0.0 },
+      { id: 'n3', x: 420.5, y: 280.0 },
+      { id: 'n4', x: 349.78932188134524, y: 350.71067811865476 },
+      { id: 'n5', x: 0.0, y: 350.71067811865476 }
+    ],
+    segments: [
+      {
+        id: 's1',
+        startNodeId: 'n1',
+        endNodeId: 'n2',
+        length: 420.5,
+        angleDeg: 0,
+        layer: 'A-WALL-MEAS',
+        note: '電視主牆',
+        wall: null,
+        openings: []
+      },
+      {
+        id: 's2',
+        startNodeId: 'n2',
+        endNodeId: 'n3',
+        length: 280.0,
+        angleDeg: 90,
+        layer: 'A-WALL-MEAS',
+        note: '落地窗側牆',
+        wall: null,
+        openings: []
+      },
+      {
+        id: 's3',
+        startNodeId: 'n3',
+        endNodeId: 'n4',
+        length: 100.0,
+        angleDeg: 135,
+        layer: 'A-WALL-MEAS',
+        note: '45度斜切角',
+        wall: null,
+        openings: []
+      },
+      {
+        id: 's4',
+        startNodeId: 'n4',
+        endNodeId: 'n5',
+        length: 349.8,
+        angleDeg: 180,
+        layer: 'A-WALL-MEAS',
+        note: '沙發背牆',
+        wall: null,
+        openings: []
+      },
+      {
+        id: 's5',
+        startNodeId: 'n5',
+        endNodeId: 'n1',
+        length: 350.7,
+        angleDeg: 270,
+        layer: 'A-WALL-MEAS',
+        note: '玄關側牆',
+        wall: null,
+        openings: []
+      }
+    ],
+    checkLines: [
+      {
+        id: 'c1',
+        label: '對角-1',
+        start: { type: 'node', nodeId: 'n1', segmentId: null, t: null, x: 0.0, y: 0.0 },
+        end: { type: 'node', nodeId: 'n3', segmentId: null, t: null, x: 420.5, y: 280.0 },
+        measuredLength: 505.5,
+        layer: 'A-CHECK',
+        note: '玄關角至窗角對角檢核'
+      },
+      {
+        id: 'c2',
+        label: '十字-1',
+        start: { type: 'segment', nodeId: null, segmentId: 's1', t: 0.5, x: 210.25, y: 0.0 },
+        end: { type: 'segment', nodeId: null, segmentId: 's4', t: 0.4, x: 209.87359312880715, y: 350.71067811865476 },
+        measuredLength: 350.8,
+        layer: 'A-CHECK',
+        note: '南北向中段十字淨距'
+      }
+    ],
+    extensions: {
+      furniture: [],
+      ceilings: [],
+      beams: []
+    }
+  };
+}
+
+export class MeasureStore {
+  constructor() {
+    this.projects = [];
+    this.activeProjectId = null;
+    this.activeNodeId = null; // 下一條線預設自動接續的端點
+    this.selectedSegmentId = null;
+    this.selectedCheckLineId = null;
+    this.history = [];
+    this.future = [];
+    this.listeners = new Set();
+
+    this.loadFromStorage();
+  }
+
+  subscribe(fn) {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  notify() {
+    for (const fn of this.listeners) fn(this);
+  }
+
+  get project() {
+    return this.projects.find((p) => p.id === this.activeProjectId) || this.projects[0];
+  }
+
+  get canUndo() {
+    return this.history.length > 0;
+  }
+
+  get canRedo() {
+    return this.future.length > 0;
+  }
+
+  loadFromStorage() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed.projects) && parsed.projects.length > 0) {
+          this.projects = parsed.projects.map((p) => this.normalizeProject(p));
+          this.activeProjectId = parsed.activeProjectId || this.projects[0].id;
+          this.restoreActiveNode();
+          return;
+        }
+      }
+    } catch (err) {
+      console.warn('讀取本機儲存失敗，改為建立預設空間', err);
+    }
+
+    const first = createEmptyProject('客廳丈量');
+    this.projects = [first];
+    this.activeProjectId = first.id;
+    this.activeNodeId = null;
+    this.saveToStorage();
+  }
+
+  normalizeProject(p) {
+    const base = createEmptyProject(p.name || '未命名空間');
+    return {
+      ...base,
+      ...p,
+      settings: { ...base.settings, ...(p.settings || {}) },
+      nodes: Array.isArray(p.nodes) ? p.nodes : [],
+      segments: Array.isArray(p.segments) ? p.segments : [],
+      checkLines: Array.isArray(p.checkLines) ? p.checkLines : [],
+      extensions: { ...base.extensions, ...(p.extensions || {}) }
+    };
+  }
+
+  saveToStorage() {
+    try {
+      const p = this.project;
+      if (p) p.updatedAt = new Date().toISOString();
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          activeProjectId: this.activeProjectId,
+          projects: this.projects
+        })
+      );
+    } catch (err) {
+      console.warn('無法寫入 localStorage', err);
+    }
+  }
+
+  restoreActiveNode() {
+    const p = this.project;
+    if (!p || p.segments.length === 0) {
+      this.activeNodeId = null;
+      return;
+    }
+    this.activeNodeId = p.segments[p.segments.length - 1].endNodeId;
+  }
+
+  pushHistory() {
+    const snap = {
+      project: deepClone(this.project),
+      activeNodeId: this.activeNodeId
+    };
+    this.history.push(snap);
+    if (this.history.length > MAX_HISTORY) this.history.shift();
+    this.future = [];
+  }
+
+  undo() {
+    if (!this.canUndo) return false;
+    const currentSnap = {
+      project: deepClone(this.project),
+      activeNodeId: this.activeNodeId
+    };
+    this.future.push(currentSnap);
+    const prev = this.history.pop();
+    const idx = this.projects.findIndex((p) => p.id === this.activeProjectId);
+    if (idx >= 0) this.projects[idx] = prev.project;
+    this.activeNodeId = prev.activeNodeId;
+    this.selectedSegmentId = null;
+    this.selectedCheckLineId = null;
+    this.saveToStorage();
+    this.notify();
+    return true;
+  }
+
+  redo() {
+    if (!this.canRedo) return false;
+    const currentSnap = {
+      project: deepClone(this.project),
+      activeNodeId: this.activeNodeId
+    };
+    this.history.push(currentSnap);
+    const next = this.future.pop();
+    const idx = this.projects.findIndex((p) => p.id === this.activeProjectId);
+    if (idx >= 0) this.projects[idx] = next.project;
+    this.activeNodeId = next.activeNodeId;
+    this.selectedSegmentId = null;
+    this.selectedCheckLineId = null;
+    this.saveToStorage();
+    this.notify();
+    return true;
+  }
+
+  setAngleSnap(deg) {
+    this.project.settings.angleSnapDeg = deg;
+    this.saveToStorage();
+    this.notify();
+  }
+
+  setActiveNode(nodeId) {
+    this.activeNodeId = nodeId;
+    this.notify();
+  }
+
+  // 新增一條由尺寸驅動的牆線段
+  addSegment({ startNodeId, startPoint, angleDeg, lengthCm, snapEndNodeId = null, note = '' }) {
+    this.pushHistory();
+    const p = this.project;
+    const nodeMap = getNodeMap(p);
+
+    let sNode = startNodeId ? nodeMap.get(startNodeId) : null;
+    if (!sNode) {
+      sNode = { id: makeId('n'), x: startPoint.x, y: startPoint.y };
+      p.nodes.push(sNode);
+    }
+
+    const rad = degToRad(angleDeg);
+    const calcEndX = sNode.x + Math.cos(rad) * lengthCm;
+    const calcEndY = sNode.y + Math.sin(rad) * lengthCm;
+
+    let eNode = null;
+    let closureGapCm = null;
+
+    if (snapEndNodeId && snapEndNodeId !== sNode.id) {
+      const targetNode = nodeMap.get(snapEndNodeId);
+      if (targetNode) {
+        closureGapCm = round1(distance({ x: calcEndX, y: calcEndY }, targetNode));
+        // 若目標閉合誤差小於等於 1.5 cm，直接共點閉合；否則仍建獨立新端點並提示誤差，避免悄悄拉歪實測值
+        if (closureGapCm <= 1.5) {
+          eNode = targetNode;
+        }
+      }
+    }
+
+    if (!eNode) {
+      eNode = { id: makeId('n'), x: calcEndX, y: calcEndY };
+      p.nodes.push(eNode);
+    }
+
+    const actualAngle = radToDeg(Math.atan2(eNode.y - sNode.y, eNode.x - sNode.x));
+    const seg = {
+      id: makeId('s'),
+      startNodeId: sNode.id,
+      endNodeId: eNode.id,
+      length: round1(lengthCm),
+      angleDeg: actualAngle,
+      layer: 'A-WALL-MEAS',
+      note,
+      wall: null,
+      openings: []
+    };
+    p.segments.push(seg);
+
+    // 若成功閉合到既有節點，自動斷開接續起點；否則將新終點設為下一段自動接續點
+    this.activeNodeId = snapEndNodeId && eNode.id === snapEndNodeId ? null : eNode.id;
+    this.selectedSegmentId = null;
+    this.selectedCheckLineId = null;
+    this.saveToStorage();
+    this.notify();
+
+    return { segment: seg, closureGapCm, closedToExisting: eNode.id === snapEndNodeId };
+  }
+
+  // 修改既有線段尺寸（雙模式：shift_downstream / move_end_only）
+  updateSegment(segmentId, { lengthCm, mode = 'shift_downstream', note }) {
+    this.pushHistory();
+    const p = this.project;
+    const seg = p.segments.find((s) => s.id === segmentId);
+    if (!seg) return { ok: false };
+
+    const result = resizeSegmentInProject(p, segmentId, lengthCm, mode);
+    if (typeof note === 'string') seg.note = note.trim();
+    this.saveToStorage();
+    this.notify();
+    return result;
+  }
+
+  deleteSegment(segmentId) {
+    this.pushHistory();
+    const p = this.project;
+    p.segments = p.segments.filter((s) => s.id !== segmentId);
+    this.cleanupOrphanNodes();
+    // 解除綁定該線段的檢核線錨點（保留其最後座標改為 free）
+    for (const cl of p.checkLines) {
+      if (cl.start.segmentId === segmentId) {
+        cl.start.type = 'free';
+        cl.start.segmentId = null;
+        cl.start.t = null;
+      }
+      if (cl.end.segmentId === segmentId) {
+        cl.end.type = 'free';
+        cl.end.segmentId = null;
+        cl.end.t = null;
+      }
+    }
+    this.restoreActiveNode();
+    this.selectedSegmentId = null;
+    this.saveToStorage();
+    this.notify();
+  }
+
+  cleanupOrphanNodes() {
+    const p = this.project;
+    const used = new Set();
+    for (const s of p.segments) {
+      used.add(s.startNodeId);
+      used.add(s.endNodeId);
+    }
+    // 解除綁定已刪除節點的檢核線
+    for (const cl of p.checkLines) {
+      if (cl.start.nodeId && !used.has(cl.start.nodeId)) {
+        cl.start.type = 'free';
+        cl.start.nodeId = null;
+      }
+      if (cl.end.nodeId && !used.has(cl.end.nodeId)) {
+        cl.end.type = 'free';
+        cl.end.nodeId = null;
+      }
+    }
+    p.nodes = p.nodes.filter((n) => used.has(n.id));
+  }
+
+  // 新增一條十字線／對角檢核線
+  addCheckLine({ start, end, measuredLength, label = '', note = '' }) {
+    this.pushHistory();
+    const p = this.project;
+    const count = p.checkLines.length + 1;
+    const isDiagonal = start.type === 'node' && end.type === 'node';
+    const defaultLabel = isDiagonal ? `對角-${count}` : `十字-${count}`;
+
+    const cl = {
+      id: makeId('c'),
+      label: label.trim() || defaultLabel,
+      start: { ...start },
+      end: { ...end },
+      measuredLength: round1(measuredLength),
+      layer: 'A-CHECK',
+      note: note.trim()
+    };
+    p.checkLines.push(cl);
+    syncCheckLines(p);
+    this.selectedCheckLineId = cl.id;
+    this.saveToStorage();
+    this.notify();
+    return cl;
+  }
+
+  updateCheckLine(checkLineId, { measuredLength, label, note }) {
+    this.pushHistory();
+    const p = this.project;
+    const cl = p.checkLines.find((c) => c.id === checkLineId);
+    if (!cl) return false;
+    if (Number.isFinite(measuredLength)) cl.measuredLength = round1(measuredLength);
+    if (typeof label === 'string' && label.trim()) cl.label = label.trim();
+    if (typeof note === 'string') cl.note = note.trim();
+    syncCheckLines(p);
+    this.saveToStorage();
+    this.notify();
+    return true;
+  }
+
+  deleteCheckLine(checkLineId) {
+    this.pushHistory();
+    const p = this.project;
+    p.checkLines = p.checkLines.filter((c) => c.id !== checkLineId);
+    if (this.selectedCheckLineId === checkLineId) this.selectedCheckLineId = null;
+    this.saveToStorage();
+    this.notify();
+  }
+
+  // 專案管理
+  createNewProject(name) {
+    const p = createEmptyProject(name || `空間 ${this.projects.length + 1}`);
+    this.projects.unshift(p);
+    this.switchProject(p.id);
+    return p;
+  }
+
+  loadSampleAsProject() {
+    const sample = createSampleProject();
+    this.projects.unshift(sample);
+    this.switchProject(sample.id);
+    return sample;
+  }
+
+  importProjectJson(rawObj) {
+    const norm = this.normalizeProject(rawObj);
+    norm.id = makeId('proj');
+    this.projects.unshift(norm);
+    this.switchProject(norm.id);
+    return norm;
+  }
+
+  switchProject(projectId) {
+    const found = this.projects.find((p) => p.id === projectId);
+    if (!found) return;
+    this.activeProjectId = found.id;
+    this.history = [];
+    this.future = [];
+    this.selectedSegmentId = null;
+    this.selectedCheckLineId = null;
+    this.restoreActiveNode();
+    this.saveToStorage();
+    this.notify();
+  }
+
+  renameProject(projectId, newName) {
+    const found = this.projects.find((p) => p.id === projectId);
+    if (!found || !newName.trim()) return;
+    found.name = newName.trim();
+    this.saveToStorage();
+    this.notify();
+  }
+
+  deleteProject(projectId) {
+    if (this.projects.length <= 1) {
+      this.clearCurrentProject();
+      return;
+    }
+    this.projects = this.projects.filter((p) => p.id !== projectId);
+    if (this.activeProjectId === projectId) {
+      this.activeProjectId = this.projects[0].id;
+    }
+    this.history = [];
+    this.future = [];
+    this.restoreActiveNode();
+    this.saveToStorage();
+    this.notify();
+  }
+
+  clearCurrentProject() {
+    this.pushHistory();
+    const p = this.project;
+    p.nodes = [];
+    p.segments = [];
+    p.checkLines = [];
+    this.activeNodeId = null;
+    this.selectedSegmentId = null;
+    this.selectedCheckLineId = null;
+    this.saveToStorage();
+    this.notify();
+  }
+}

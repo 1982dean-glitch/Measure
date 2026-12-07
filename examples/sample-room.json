@@ -1,0 +1,104 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "proj-sample-001",
+  "name": "範例空間 - 帶 45 度斜角客廳",
+  "createdAt": "2026-12-07T10:25:00+08:00",
+  "updatedAt": "2026-12-07T10:25:00+08:00",
+  "settings": {
+    "unit": "cm",
+    "displayPrecision": 1,
+    "angleSnapDeg": 45,
+    "cumulativeDimension": false,
+    "minSegmentLengthCm": 1.0,
+    "maxCanvasRangeCm": 4000.0
+  },
+  "nodes": [
+    { "id": "n1", "x": 0.0, "y": 0.0 },
+    { "id": "n2", "x": 420.5, "y": 0.0 },
+    { "id": "n3", "x": 420.5, "y": 280.0 },
+    { "id": "n4", "x": 349.78932188134524, "y": 350.71067811865476 },
+    { "id": "n5", "x": 0.0, "y": 350.71067811865476 }
+  ],
+  "segments": [
+    {
+      "id": "s1",
+      "startNodeId": "n1",
+      "endNodeId": "n2",
+      "length": 420.5,
+      "angleDeg": 0,
+      "layer": "A-WALL-MEAS",
+      "note": "電視主牆",
+      "wall": null,
+      "openings": []
+    },
+    {
+      "id": "s2",
+      "startNodeId": "n2",
+      "endNodeId": "n3",
+      "length": 280.0,
+      "angleDeg": 90,
+      "layer": "A-WALL-MEAS",
+      "note": "落地窗側牆",
+      "wall": null,
+      "openings": []
+    },
+    {
+      "id": "s3",
+      "startNodeId": "n3",
+      "endNodeId": "n4",
+      "length": 100.0,
+      "angleDeg": 135,
+      "layer": "A-WALL-MEAS",
+      "note": "45度斜切轉角",
+      "wall": null,
+      "openings": []
+    },
+    {
+      "id": "s4",
+      "startNodeId": "n4",
+      "endNodeId": "n5",
+      "length": 349.8,
+      "angleDeg": 180,
+      "layer": "A-WALL-MEAS",
+      "note": "沙發背牆",
+      "wall": null,
+      "openings": []
+    },
+    {
+      "id": "s5",
+      "startNodeId": "n5",
+      "endNodeId": "n1",
+      "length": 350.7,
+      "angleDeg": 270,
+      "layer": "A-WALL-MEAS",
+      "note": "玄關側牆（閉合起點）",
+      "wall": null,
+      "openings": []
+    }
+  ],
+  "checkLines": [
+    {
+      "id": "c1",
+      "label": "對角-1",
+      "start": { "type": "node", "nodeId": "n1", "segmentId": null, "t": null, "x": 0.0, "y": 0.0 },
+      "end": { "type": "node", "nodeId": "n3", "segmentId": null, "t": null, "x": 420.5, "y": 280.0 },
+      "measuredLength": 506.0,
+      "layer": "A-CHECK",
+      "note": "玄關角至窗角對角檢核"
+    },
+    {
+      "id": "c2",
+      "label": "十字-1",
+      "start": { "type": "segment", "nodeId": null, "segmentId": "s1", "t": 0.5, "x": 210.25, "y": 0.0 },
+      "end": { "type": "segment", "nodeId": null, "segmentId": "s4", "t": 0.4, "x": 209.87359312880715, "y": 350.71067811865476 },
+      "measuredLength": 350.5,
+      "layer": "A-CHECK",
+      "note": "南北向中段淨距"
+    }
+  ],
+  "extensions": {
+    "furniture": [],
+    "ceilings": [],
+    "beams": []
+  }
+}

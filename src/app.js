@@ -1,0 +1,762 @@
+// Measure PWA 主控應用程式
+import {
+  MIN_SEGMENT_CM,
+  MAX_SEGMENT_CM,
+  MAX_CHECKLINE_CM,
+  round1,
+  formatCm,
+  formatSignedCm,
+  evaluateCheckLine,
+  syncCheckLines
+} from './geometry.js';
+import { MeasureStore } from './state.js';
+import { MeasureCanvas } from './canvas.js';
+import { generateDxf, downloadTextFile, buildExportFilename } from './dxf.js';
+
+const ANGLE_CYCLE = [45, 15, 0]; // 預設 45° -> 15° -> 自由角度
+
+class MeasureApp {
+  constructor() {
+    this.store = new MeasureStore();
+    this.mode = 'draw'; // 'draw' | 'check' | 'pan'
+    this.showCheckLines = true;
+    this.toastTimer = null;
+
+    // 鍵盤彈窗狀態
+    this.keypadCtx = null; // { kind: 'new-seg'|'edit-seg'|'new-check'|'edit-check', ... }
+    this.keypadBuffer = '';
+    this.keypadFreshReplace = false; // 編輯既定值時，按第一個數字直接覆寫
+    this.resizeMode = 'shift_downstream'; // 'shift_downstream' | 'move_end_only'
+
+    this.bindDom();
+    this.initCanvas();
+    this.bindUiEvents();
+    this.store.subscribe(() => this.syncUi());
+    this.syncUi();
+    this.registerServiceWorker();
+  }
+
+  bindDom() {
+    this.el = {
+      canvas: document.getElementById('measureCanvas'),
+      projectTitle: document.getElementById('projectTitle'),
+      btnProjects: document.getElementById('btnProjects'),
+      btnUndo: document.getElementById('btnUndo'),
+      btnRedo: document.getElementById('btnRedo'),
+      btnFit: document.getElementById('btnFit'),
+      btnExportDxf: document.getElementById('btnExportDxf'),
+      modeBadge: document.getElementById('modeBadge'),
+      toastBanner: document.getElementById('toastBanner'),
+      btnAngleSnap: document.getElementById('btnAngleSnap'),
+      btnDisconnect: document.getElementById('btnDisconnect'),
+      btnToggleChecks: document.getElementById('btnToggleChecks'),
+      scaleLabel: document.getElementById('scaleLabel'),
+      scaleBar: document.getElementById('scaleBar'),
+      btnZoomIn: document.getElementById('btnZoomIn'),
+      btnZoomOut: document.getElementById('btnZoomOut'),
+      modeDraw: document.getElementById('modeDraw'),
+      modeCheck: document.getElementById('modeCheck'),
+      modePan: document.getElementById('modePan'),
+      btnCheckList: document.getElementById('btnCheckList'),
+      checkCountBadge: document.getElementById('checkCountBadge'),
+
+      // 鍵盤彈窗
+      keypadModal: document.getElementById('keypadModal'),
+      keypadTitle: document.getElementById('keypadTitle'),
+      keypadSubtitle: document.getElementById('keypadSubtitle'),
+      btnKeypadCancel: document.getElementById('btnKeypadCancel'),
+      resizeModeBox: document.getElementById('resizeModeBox'),
+      optShiftDownstream: document.getElementById('optShiftDownstream'),
+      optMoveEndOnly: document.getElementById('optMoveEndOnly'),
+      resizeModeHint: document.getElementById('resizeModeHint'),
+      checkMetaBox: document.getElementById('checkMetaBox'),
+      checkComputedVal: document.getElementById('checkComputedVal'),
+      checkDiffVal: document.getElementById('checkDiffVal'),
+      checkLabelInput: document.getElementById('checkLabelInput'),
+      noteRow: document.getElementById('noteRow'),
+      itemNoteInput: document.getElementById('itemNoteInput'),
+      keypadValue: document.getElementById('keypadValue'),
+      btnKeypadDelete: document.getElementById('btnKeypadDelete'),
+      btnKeypadZeroPad: document.getElementById('btnKeypadZeroPad'),
+      btnKeypadConfirm: document.getElementById('btnKeypadConfirm'),
+
+      // 檢核表抽屜
+      checkListModal: document.getElementById('checkListModal'),
+      btnCloseCheckList: document.getElementById('btnCloseCheckList'),
+      checkSummaryBar: document.getElementById('checkSummaryBar'),
+      checkListContainer: document.getElementById('checkListContainer'),
+      btnAddCheckFromList: document.getElementById('btnAddCheckFromList'),
+
+      // 專案管理抽屜
+      projectModal: document.getElementById('projectModal'),
+      btnCloseProjectModal: document.getElementById('btnCloseProjectModal'),
+      btnNewProject: document.getElementById('btnNewProject'),
+      btnLoadSample: document.getElementById('btnLoadSample'),
+      btnModalExportDxf: document.getElementById('btnModalExportDxf'),
+      btnExportJson: document.getElementById('btnExportJson'),
+      btnImportJson: document.getElementById('btnImportJson'),
+      btnClearCurrent: document.getElementById('btnClearCurrent'),
+      jsonFileInput: document.getElementById('jsonFileInput'),
+      projectListContainer: document.getElementById('projectListContainer')
+    };
+  }
+
+  initCanvas() {
+    this.canvasCtrl = new MeasureCanvas(this.el.canvas, this.store, {
+      onViewChange: ({ stepCm, barPx }) => {
+        this.el.scaleLabel.textContent = `${formatCm(stepCm)} cm`;
+        this.el.scaleBar.style.width = `${Math.max(24, Math.min(140, Math.round(barPx)))}px`;
+      },
+      onFinishDrawSegment: (draft) => {
+        this.openKeypadForNewSegment(draft);
+      },
+      onSelectSegment: (seg) => {
+        this.openKeypadForEditSegment(seg);
+      },
+      onSelectNode: () => {
+        this.showToast('已切換下一條線的接續起點');
+      },
+      onFinishDrawCheckLine: (draft) => {
+        this.openKeypadForNewCheckLine(draft);
+      },
+      onSelectCheckLine: (cl) => {
+        this.openKeypadForEditCheckLine(cl);
+      }
+    });
+  }
+
+  bindUiEvents() {
+    // 頂部工具列
+    this.el.btnUndo.addEventListener('click', () => {
+      if (this.store.undo()) this.showToast('已復原');
+    });
+    this.el.btnRedo.addEventListener('click', () => {
+      if (this.store.redo()) this.showToast('已重做');
+    });
+    this.el.btnFit.addEventListener('click', () => this.canvasCtrl.fitToContent());
+    this.el.btnExportDxf.addEventListener('click', () => this.exportDxf());
+
+    // HUD 按鈕
+    this.el.btnAngleSnap.addEventListener('click', () => {
+      const cur = this.store.project.settings.angleSnapDeg;
+      const idx = ANGLE_CYCLE.indexOf(cur);
+      const next = ANGLE_CYCLE[(idx + 1) % ANGLE_CYCLE.length];
+      this.store.setAngleSnap(next);
+      this.showToast(next > 0 ? `轉折角度吸附：每 ${next}°` : '轉折角度：自由角度');
+    });
+
+    this.el.btnDisconnect.addEventListener('click', () => {
+      this.store.setActiveNode(null);
+      this.showToast('已斷開連續起點，下一條將建立新線段');
+    });
+
+    this.el.btnToggleChecks.addEventListener('click', () => {
+      this.showCheckLines = !this.showCheckLines;
+      this.canvasCtrl.setShowCheckLines(this.showCheckLines);
+      this.syncUi();
+    });
+
+    // 縮放鈕
+    this.el.btnZoomIn.addEventListener('click', () => this.canvasCtrl.zoomBy(1.35));
+    this.el.btnZoomOut.addEventListener('click', () => this.canvasCtrl.zoomBy(1 / 1.35));
+
+    // 底部模式切換
+    this.el.modeDraw.addEventListener('click', () => this.setMode('draw'));
+    this.el.modeCheck.addEventListener('click', () => this.setMode('check'));
+    this.el.modePan.addEventListener('click', () => this.setMode('pan'));
+    this.el.btnCheckList.addEventListener('click', () => this.openCheckListModal());
+
+    // 大鍵盤事件
+    this.el.btnKeypadCancel.addEventListener('click', () => this.closeKeypad());
+    this.el.keypadModal.addEventListener('click', (e) => {
+      if (e.target === this.el.keypadModal) this.closeKeypad();
+    });
+
+    document.querySelectorAll('.keypad-grid .key-btn[data-key]').forEach((btn) => {
+      btn.addEventListener('click', () => this.handleKeyInput(btn.dataset.key));
+    });
+
+    this.el.btnKeypadConfirm.addEventListener('click', () => this.confirmKeypad());
+    this.el.btnKeypadDelete.addEventListener('click', () => this.deleteFromKeypad());
+
+    // 雙模式修改切換（自動整體平移 vs 僅移終點）
+    [this.el.optShiftDownstream, this.el.optMoveEndOnly].forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.resizeMode = btn.dataset.mode;
+        this.updateResizeModeUi();
+      });
+    });
+
+    // 實體鍵盤支援（桌機/藍牙鍵盤操作）
+    window.addEventListener('keydown', (e) => {
+      if (!this.keypadCtx) return;
+      if (document.activeElement && document.activeElement.tagName === 'INPUT') {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          this.confirmKeypad();
+        }
+        return;
+      }
+      if (/^[0-9]$/.test(e.key)) {
+        e.preventDefault();
+        this.handleKeyInput(e.key);
+      } else if (e.key === '.') {
+        e.preventDefault();
+        this.handleKeyInput('.');
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        this.handleKeyInput('backspace');
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        this.closeKeypad();
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        this.confirmKeypad();
+      }
+    });
+
+    // 檢核清單抽屜
+    this.el.btnCloseCheckList.addEventListener('click', () => this.el.checkListModal.classList.add('hidden'));
+    this.el.checkListModal.addEventListener('click', (e) => {
+      if (e.target === this.el.checkListModal) this.el.checkListModal.classList.add('hidden');
+    });
+    this.el.btnAddCheckFromList.addEventListener('click', () => {
+      this.el.checkListModal.classList.add('hidden');
+      this.showCheckLines = true;
+      this.canvasCtrl.setShowCheckLines(true);
+      this.setMode('check');
+      this.showToast('在空間內拖曳牆角或對牆即可拉出十字／對角檢核線');
+    });
+
+    // 專案管理抽屜
+    this.el.btnProjects.addEventListener('click', () => this.openProjectModal());
+    this.el.btnCloseProjectModal.addEventListener('click', () => this.el.projectModal.classList.add('hidden'));
+    this.el.projectModal.addEventListener('click', (e) => {
+      if (e.target === this.el.projectModal) this.el.projectModal.classList.add('hidden');
+    });
+
+    this.el.btnNewProject.addEventListener('click', () => {
+      const name = window.prompt('請輸入新空間名稱（例：主臥、廚房）：', `空間 ${this.store.projects.length + 1}`);
+      if (name === null) return;
+      this.store.createNewProject(name.trim() || `空間 ${this.store.projects.length + 1}`);
+      this.el.projectModal.classList.add('hidden');
+      this.canvasCtrl.fitToContent();
+      this.showToast('已建立新空間');
+    });
+
+    this.el.btnLoadSample.addEventListener('click', () => {
+      this.store.loadSampleAsProject();
+      this.el.projectModal.classList.add('hidden');
+      this.canvasCtrl.fitToContent();
+      this.showToast('已載入範例平面圖（含 45° 斜角與 2 條檢核線）');
+    });
+
+    this.el.btnModalExportDxf.addEventListener('click', () => {
+      this.exportDxf();
+      this.el.projectModal.classList.add('hidden');
+    });
+
+    this.el.btnExportJson.addEventListener('click', () => {
+      const p = this.store.project;
+      syncCheckLines(p);
+      const fname = buildExportFilename(p.name, 'json');
+      downloadTextFile(fname, JSON.stringify(p, null, 2), 'application/json;charset=utf-8');
+      this.showToast(`已匯出備份：${fname}`);
+    });
+
+    this.el.btnImportJson.addEventListener('click', () => {
+      this.el.jsonFileInput.value = '';
+      this.el.jsonFileInput.click();
+    });
+
+    this.el.jsonFileInput.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = JSON.parse(String(reader.result));
+          if (!Array.isArray(parsed.nodes) || !Array.isArray(parsed.segments)) {
+            throw new Error('格式不符合丈量專案檔');
+          }
+          this.store.importProjectJson(parsed);
+          this.el.projectModal.classList.add('hidden');
+          this.canvasCtrl.fitToContent();
+          this.showToast('已成功匯入專案');
+        } catch (err) {
+          this.showToast(`匯入失敗：${err.message}`);
+        }
+      };
+      reader.readAsText(file);
+    });
+
+    this.el.btnClearCurrent.addEventListener('click', () => {
+      if (!window.confirm('確定要清空目前空間的所有牆線與檢核線嗎？（可透過復原還原）')) return;
+      this.store.clearCurrentProject();
+      this.el.projectModal.classList.add('hidden');
+      this.canvasCtrl.fitToContent();
+      this.showToast('已清空目前畫布');
+    });
+  }
+
+  setMode(mode) {
+    this.mode = mode;
+    this.canvasCtrl.setMode(mode);
+    if (mode === 'check' && !this.showCheckLines) {
+      this.showCheckLines = true;
+      this.canvasCtrl.setShowCheckLines(true);
+    }
+    this.syncUi();
+  }
+
+  syncUi() {
+    const p = this.store.project;
+    const angle = p.settings.angleSnapDeg;
+
+    this.el.projectTitle.textContent = p.name;
+    this.el.btnUndo.disabled = !this.store.canUndo;
+    this.el.btnRedo.disabled = !this.store.canRedo;
+
+    this.el.btnAngleSnap.textContent = angle > 0 ? `角度 ${angle}°` : '自由角度';
+    this.el.btnAngleSnap.classList.toggle('active', angle > 0);
+
+    const hasActiveNode = Boolean(this.store.activeNodeId) && this.mode === 'draw';
+    this.el.btnDisconnect.classList.toggle('hidden', !hasActiveNode);
+
+    this.el.btnToggleChecks.textContent = this.showCheckLines ? '檢核：顯示' : '檢核：隱藏';
+    this.el.btnToggleChecks.classList.toggle('active', this.showCheckLines);
+
+    const checkCount = (p.checkLines || []).length;
+    this.el.checkCountBadge.textContent = String(checkCount);
+    this.el.checkCountBadge.classList.toggle('hidden', checkCount === 0);
+
+    this.el.modeDraw.classList.toggle('active', this.mode === 'draw');
+    this.el.modeCheck.classList.toggle('active', this.mode === 'check');
+    this.el.modePan.classList.toggle('active', this.mode === 'pan');
+
+    if (this.mode === 'draw') {
+      const connHint = this.store.activeNodeId ? '自動連接上一段' : '起筆建立新線';
+      const angHint = angle > 0 ? `${angle}°吸附` : '自由角';
+      this.el.modeBadge.textContent = `畫牆線 · ${connHint} · ${angHint} · cm (0.0)`;
+    } else if (this.mode === 'check') {
+      this.el.modeBadge.textContent = '十字/對角檢核 · 拖曳兩端點或對牆輸入實測值';
+    } else {
+      this.el.modeBadge.textContent = '平移檢視 · 拖曳移動畫布 · 點線段可改尺寸';
+    }
+
+    this.canvasCtrl.render();
+  }
+
+  showToast(message) {
+    this.el.toastBanner.textContent = message;
+    this.el.toastBanner.classList.remove('hidden');
+    if (this.toastTimer) clearTimeout(this.toastTimer);
+    this.toastTimer = setTimeout(() => {
+      this.el.toastBanner.classList.add('hidden');
+    }, 2600);
+  }
+
+  // ==================== 鍵盤與尺寸輸入邏輯 ====================
+
+  openKeypadForNewSegment(draft) {
+    this.keypadCtx = { kind: 'new-seg', draft };
+    this.keypadBuffer = '';
+    this.keypadFreshReplace = false;
+
+    this.el.keypadTitle.textContent = '輸入線段長度';
+    const snapHint = draft.snapEndNodeId ? ' · 預備閉合既有端點' : '';
+    this.el.keypadSubtitle.textContent = `角度 ${Math.round(draft.angleDeg)}° · 手繪約 ${formatCm(draft.approxLengthCm)} cm${snapHint}`;
+    this.el.resizeModeBox.classList.add('hidden');
+    this.el.checkMetaBox.classList.add('hidden');
+    this.el.noteRow.classList.add('hidden');
+    this.el.btnKeypadDelete.classList.add('hidden');
+    this.el.btnKeypadZeroPad.classList.remove('hidden');
+
+    this.renderKeypadValue();
+    this.el.keypadModal.classList.remove('hidden');
+  }
+
+  openKeypadForEditSegment(seg) {
+    this.keypadCtx = { kind: 'edit-seg', segmentId: seg.id };
+    this.keypadBuffer = formatCm(seg.length);
+    this.keypadFreshReplace = true;
+    this.resizeMode = 'shift_downstream';
+
+    this.el.keypadTitle.textContent = '修改線段尺寸';
+    this.el.keypadSubtitle.textContent = `目前長度 ${formatCm(seg.length)} cm · 角度 ${Math.round(seg.angleDeg)}°`;
+    this.el.resizeModeBox.classList.remove('hidden');
+    this.el.checkMetaBox.classList.add('hidden');
+    this.el.noteRow.classList.remove('hidden');
+    this.el.itemNoteInput.value = seg.note || '';
+    this.el.btnKeypadDelete.classList.remove('hidden');
+    this.el.btnKeypadZeroPad.classList.add('hidden');
+
+    this.updateResizeModeUi();
+    this.renderKeypadValue();
+    this.el.keypadModal.classList.remove('hidden');
+  }
+
+  openKeypadForNewCheckLine(draft) {
+    const nextIdx = (this.store.project.checkLines || []).length + 1;
+    const isDiag = draft.start.type === 'node' && draft.end.type === 'node';
+    const autoLabel = isDiag ? `對角-${nextIdx}` : `十字-${nextIdx}`;
+
+    this.keypadCtx = {
+      kind: 'new-check',
+      draft,
+      computedLengthCm: draft.computedLengthCm
+    };
+    this.keypadBuffer = '';
+    this.keypadFreshReplace = false;
+
+    this.el.keypadTitle.textContent = '輸入十字 / 對角檢核尺寸';
+    this.el.keypadSubtitle.textContent = '請輸入現場實測淨距（cm，精度 0.0），即時比對圖面誤差';
+    this.el.resizeModeBox.classList.add('hidden');
+    this.el.checkMetaBox.classList.remove('hidden');
+    this.el.noteRow.classList.remove('hidden');
+    this.el.checkLabelInput.value = autoLabel;
+    this.el.itemNoteInput.value = '';
+    this.el.btnKeypadDelete.classList.add('hidden');
+    this.el.btnKeypadZeroPad.classList.remove('hidden');
+
+    this.renderKeypadValue();
+    this.el.keypadModal.classList.remove('hidden');
+  }
+
+  openKeypadForEditCheckLine(cl) {
+    const ev = evaluateCheckLine(cl, this.store.project);
+    this.keypadCtx = {
+      kind: 'edit-check',
+      checkLineId: cl.id,
+      computedLengthCm: ev.computedLength
+    };
+    this.keypadBuffer = formatCm(cl.measuredLength);
+    this.keypadFreshReplace = true;
+
+    this.el.keypadTitle.textContent = '編輯檢核線';
+    this.el.keypadSubtitle.textContent = '修改現場實測尺寸或標籤，即時重新比對圖面距離';
+    this.el.resizeModeBox.classList.add('hidden');
+    this.el.checkMetaBox.classList.remove('hidden');
+    this.el.noteRow.classList.remove('hidden');
+    this.el.checkLabelInput.value = cl.label || '';
+    this.el.itemNoteInput.value = cl.note || '';
+    this.el.btnKeypadDelete.classList.remove('hidden');
+    this.el.btnKeypadZeroPad.classList.add('hidden');
+
+    this.renderKeypadValue();
+    this.el.keypadModal.classList.remove('hidden');
+  }
+
+  updateResizeModeUi() {
+    const isShift = this.resizeMode === 'shift_downstream';
+    this.el.optShiftDownstream.classList.toggle('active', isShift);
+    this.el.optMoveEndOnly.classList.toggle('active', !isShift);
+    this.el.resizeModeHint.textContent = isShift
+      ? '後續相連的線段將保持原有角度與長度，整體跟著平移。'
+      : '僅移動此線段終點座標，其他連到此端點的線段長度與角度會跟著改變。';
+  }
+
+  handleKeyInput(key) {
+    if (key === 'clear') {
+      this.keypadBuffer = '';
+      this.keypadFreshReplace = false;
+      this.renderKeypadValue();
+      return;
+    }
+
+    if (key === 'backspace') {
+      this.keypadFreshReplace = false;
+      this.keypadBuffer = this.keypadBuffer.slice(0, -1);
+      this.renderKeypadValue();
+      return;
+    }
+
+    if (this.keypadFreshReplace) {
+      this.keypadBuffer = '';
+      this.keypadFreshReplace = false;
+    }
+
+    if (key === '.') {
+      if (this.keypadBuffer.includes('.')) return;
+      this.keypadBuffer = this.keypadBuffer === '' ? '0.' : `${this.keypadBuffer}.`;
+    } else if (key === '00') {
+      if (this.keypadBuffer.includes('.')) return;
+      if (this.keypadBuffer === '' || this.keypadBuffer === '0') return;
+      if (this.keypadBuffer.length + 2 <= 4) this.keypadBuffer += '00';
+    } else {
+      // 限制小數點後最多 1 位（精度 0.0）
+      const dotIdx = this.keypadBuffer.indexOf('.');
+      if (dotIdx >= 0 && this.keypadBuffer.length - dotIdx > 1) return;
+      // 整數部分最多 4 位數（支援至 4000~6000 cm）
+      if (dotIdx < 0 && this.keypadBuffer.length >= 4) return;
+      if (this.keypadBuffer === '0') {
+        this.keypadBuffer = key;
+      } else {
+        this.keypadBuffer += key;
+      }
+    }
+
+    this.renderKeypadValue();
+  }
+
+  renderKeypadValue() {
+    this.el.keypadValue.textContent = this.keypadBuffer === '' ? '0.0' : this.keypadBuffer;
+
+    if (this.keypadCtx && (this.keypadCtx.kind === 'new-check' || this.keypadCtx.kind === 'edit-check')) {
+      const comp = this.keypadCtx.computedLengthCm;
+      this.el.checkComputedVal.textContent = `${formatCm(comp)} cm`;
+      const val = parseFloat(this.keypadBuffer);
+      if (Number.isFinite(val) && val > 0) {
+        const diff = round1(val - comp);
+        const abs = Math.abs(diff);
+        this.el.checkDiffVal.textContent = `${formatSignedCm(diff)} cm`;
+        this.el.checkDiffVal.className = abs <= 1.0 ? 'diff-ok' : abs <= 3.0 ? 'diff-warn' : 'diff-bad';
+      } else {
+        this.el.checkDiffVal.textContent = '--';
+        this.el.checkDiffVal.className = '';
+      }
+    }
+  }
+
+  confirmKeypad() {
+    if (!this.keypadCtx) return;
+    const val = parseFloat(this.keypadBuffer);
+    const maxLimit =
+      this.keypadCtx.kind === 'new-check' || this.keypadCtx.kind === 'edit-check'
+        ? MAX_CHECKLINE_CM
+        : MAX_SEGMENT_CM;
+
+    if (!Number.isFinite(val) || val < MIN_SEGMENT_CM || val > maxLimit) {
+      this.showToast(`請輸入 ${MIN_SEGMENT_CM.toFixed(1)} ～ ${maxLimit.toFixed(1)} cm 的有效尺寸`);
+      return;
+    }
+
+    const rounded = round1(val);
+    const ctx = this.keypadCtx;
+    this.closeKeypad();
+
+    if (ctx.kind === 'new-seg') {
+      const res = this.store.addSegment({
+        startNodeId: ctx.draft.startNodeId,
+        startPoint: ctx.draft.startPoint,
+        angleDeg: ctx.draft.angleDeg,
+        lengthCm: rounded,
+        snapEndNodeId: ctx.draft.snapEndNodeId
+      });
+
+      if (res.closureGapCm !== null) {
+        if (res.closedToExisting) {
+          this.showToast(`已自動閉合起點（誤差 ${formatCm(res.closureGapCm)} cm）`);
+        } else {
+          this.showToast(`提醒：依實測值距離目標端點尚差 ${formatCm(res.closureGapCm)} cm（已保留原始尺寸）`);
+        }
+      } else {
+        this.showToast(`已建立 ${formatCm(rounded)} cm，可直接畫下一條連接線`);
+      }
+      return;
+    }
+
+    if (ctx.kind === 'edit-seg') {
+      const note = this.el.itemNoteInput.value || '';
+      const res = this.store.updateSegment(ctx.segmentId, {
+        lengthCm: rounded,
+        mode: this.resizeMode,
+        note
+      });
+      if (res.ok) {
+        const modeText = this.resizeMode === 'shift_downstream' ? '自動整體平移' : '僅移動終點';
+        this.showToast(`已更新為 ${formatCm(rounded)} cm（${modeText}）`);
+      }
+      return;
+    }
+
+    if (ctx.kind === 'new-check') {
+      const label = this.el.checkLabelInput.value || '';
+      const note = this.el.itemNoteInput.value || '';
+      const cl = this.store.addCheckLine({
+        start: ctx.draft.start,
+        end: ctx.draft.end,
+        measuredLength: rounded,
+        label,
+        note
+      });
+      const ev = evaluateCheckLine(cl, this.store.project);
+      this.showToast(`已新增 ${cl.label}：實測 ${formatCm(rounded)} / 圖面 ${formatCm(ev.computedLength)} (Δ${formatSignedCm(ev.diff)} cm)`);
+      return;
+    }
+
+    if (ctx.kind === 'edit-check') {
+      const label = this.el.checkLabelInput.value || '';
+      const note = this.el.itemNoteInput.value || '';
+      this.store.updateCheckLine(ctx.checkLineId, {
+        measuredLength: rounded,
+        label,
+        note
+      });
+      this.showToast('已更新檢核線尺寸');
+    }
+  }
+
+  deleteFromKeypad() {
+    if (!this.keypadCtx) return;
+    const ctx = this.keypadCtx;
+    this.closeKeypad();
+    if (ctx.kind === 'edit-seg') {
+      this.store.deleteSegment(ctx.segmentId);
+      this.showToast('已刪除線段');
+    } else if (ctx.kind === 'edit-check') {
+      this.store.deleteCheckLine(ctx.checkLineId);
+      this.showToast('已刪除檢核線');
+    }
+  }
+
+  closeKeypad() {
+    this.keypadCtx = null;
+    this.el.keypadModal.classList.add('hidden');
+  }
+
+  // ==================== 檢核清單抽屜 ====================
+
+  openCheckListModal() {
+    const p = this.store.project;
+    const list = p.checkLines || [];
+
+    let okCount = 0;
+    let warnCount = 0;
+    let badCount = 0;
+
+    const evaluated = list.map((cl) => {
+      const ev = evaluateCheckLine(cl, p);
+      if (ev.status === 'ok') okCount += 1;
+      else if (ev.status === 'warn') warnCount += 1;
+      else badCount += 1;
+      return { cl, ev };
+    });
+
+    this.el.checkSummaryBar.innerHTML = `
+      <span class="summary-pill">共 ${list.length} 條檢核線</span>
+      <span class="summary-pill diff-ok">通過 ≤1.0cm：${okCount}</span>
+      <span class="summary-pill diff-warn">偏差 1~3cm：${warnCount}</span>
+      <span class="summary-pill diff-bad">異常 >3cm：${badCount}</span>
+    `;
+
+    if (evaluated.length === 0) {
+      this.el.checkListContainer.innerHTML = `
+        <div class="empty-state">
+          尚未建立十字線或對角檢核線。<br/>
+          點擊下方按鈕，在空間內從牆角拉到對角、或從牆面拉到對牆，即可新增多條檢核尺寸比對斜牆與誤差。
+        </div>
+      `;
+    } else {
+      this.el.checkListContainer.innerHTML = '';
+      for (const { cl, ev } of evaluated) {
+        const diffCls = ev.status === 'ok' ? 'diff-ok' : ev.status === 'warn' ? 'diff-warn' : 'diff-bad';
+        const row = document.createElement('div');
+        row.className = 'list-item';
+        row.innerHTML = `
+          <div class="list-item-main">
+            <div class="list-item-title">${this.escapeHtml(cl.label)}${cl.note ? ` · ${this.escapeHtml(cl.note)}` : ''}</div>
+            <div class="list-item-sub">
+              實測 <strong>${formatCm(cl.measuredLength)}</strong> cm ／ 圖面 ${formatCm(ev.computedLength)} cm ／
+              <strong class="${diffCls}">Δ ${formatSignedCm(ev.diff)} cm</strong>
+            </div>
+          </div>
+          <div class="list-item-actions">
+            <button class="mini-btn" type="button" data-action="edit">編輯</button>
+            <button class="mini-btn danger" type="button" data-action="del">刪除</button>
+          </div>
+        `;
+        row.querySelector('[data-action="edit"]').addEventListener('click', () => {
+          this.el.checkListModal.classList.add('hidden');
+          this.openKeypadForEditCheckLine(cl);
+        });
+        row.querySelector('[data-action="del"]').addEventListener('click', () => {
+          this.store.deleteCheckLine(cl.id);
+          this.openCheckListModal();
+        });
+        this.el.checkListContainer.appendChild(row);
+      }
+    }
+
+    this.el.checkListModal.classList.remove('hidden');
+  }
+
+  // ==================== 專案管理與 DXF 匯出 ====================
+
+  openProjectModal() {
+    this.el.projectListContainer.innerHTML = '';
+    for (const p of this.store.projects) {
+      const isActive = p.id === this.store.activeProjectId;
+      const row = document.createElement('div');
+      row.className = `list-item${isActive ? ' active-item' : ''}`;
+      row.innerHTML = `
+        <div class="list-item-main">
+          <div class="list-item-title">${this.escapeHtml(p.name)}${isActive ? '（目前）' : ''}</div>
+          <div class="list-item-sub">${p.segments.length} 條牆線 · ${(p.checkLines || []).length} 條檢核線</div>
+        </div>
+        <div class="list-item-actions">
+          ${!isActive ? '<button class="mini-btn" type="button" data-action="open">開啟</button>' : ''}
+          <button class="mini-btn" type="button" data-action="rename">改名</button>
+          <button class="mini-btn danger" type="button" data-action="del">刪除</button>
+        </div>
+      `;
+      const openBtn = row.querySelector('[data-action="open"]');
+      if (openBtn) {
+        openBtn.addEventListener('click', () => {
+          this.store.switchProject(p.id);
+          this.el.projectModal.classList.add('hidden');
+          this.canvasCtrl.fitToContent();
+        });
+      }
+      row.querySelector('[data-action="rename"]').addEventListener('click', () => {
+        const nextName = window.prompt('修改空間名稱：', p.name);
+        if (nextName && nextName.trim()) {
+          this.store.renameProject(p.id, nextName.trim());
+          this.openProjectModal();
+        }
+      });
+      row.querySelector('[data-action="del"]').addEventListener('click', () => {
+        if (!window.confirm(`確定刪除「${p.name}」嗎？`)) return;
+        this.store.deleteProject(p.id);
+        this.openProjectModal();
+        this.canvasCtrl.fitToContent();
+      });
+      this.el.projectListContainer.appendChild(row);
+    }
+
+    this.el.projectModal.classList.remove('hidden');
+  }
+
+  exportDxf() {
+    const p = this.store.project;
+    if (p.segments.length === 0 && (p.checkLines || []).length === 0) {
+      this.showToast('畫布尚無可匯出的線段');
+      return;
+    }
+    syncCheckLines(p);
+    const dxfContent = generateDxf(p);
+    const fname = buildExportFilename(p.name, 'dxf');
+    downloadTextFile(fname, dxfContent, 'application/dxf');
+    this.showToast(`已匯出 AutoCAD 2D 圖檔：${fname}`);
+  }
+
+  escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  registerServiceWorker() {
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+      navigator.serviceWorker.register('./sw.js').catch((err) => {
+        console.warn('ServiceWorker 註冊略過：', err);
+      });
+    }
+  }
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+  window.__measureApp = new MeasureApp();
+});
