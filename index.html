@@ -129,6 +129,28 @@
         <input id="itemNoteInput" class="text-input" type="text" placeholder="備註（選填，如：電視牆、斜牆對角）" maxlength="40" />
       </div>
 
+      <!-- 雙軌語音輸入列（軌道1：一鍵網頁語音＋自動聽 ／ 軌道2：本機離線鍵盤語音框） -->
+      <div class="voice-panel">
+        <div class="voice-row">
+          <button id="btnVoiceStart" class="voice-btn" type="button" title="點擊開始語音輸入（有網路時一鍵收音）">
+            <span class="voice-mic">🎤</span>
+            <span id="voiceBtnText">語音</span>
+          </button>
+          <input
+            id="voiceDictationInput"
+            class="voice-input"
+            type="text"
+            enterkeyhint="done"
+            autocomplete="off"
+            placeholder="離線語音：點此按鍵盤🎤（如 兩米八）"
+          />
+          <button id="btnVoiceAuto" class="voice-auto-btn" type="button" title="畫完線彈出鍵盤時自動開始語音收音">
+            自動聽
+          </button>
+        </div>
+        <div id="voiceStatus" class="voice-status">支援口語：三百二十五點五、兩米八、一百五（尾音唸「確認」自動套用）</div>
+      </div>
+
       <!-- 數值顯示區 -->
       <div class="readout-box">
         <span id="keypadValue" class="readout-value">0.0</span>

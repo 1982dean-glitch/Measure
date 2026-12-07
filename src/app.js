@@ -12,8 +12,10 @@ import {
 import { MeasureStore } from './state.js';
 import { MeasureCanvas } from './canvas.js';
 import { generateDxf, downloadTextFile, buildExportFilename } from './dxf.js';
+import { parseSpokenCm, VoiceInputController } from './voice.js';
 
 const ANGLE_CYCLE = [45, 15, 0]; // 預設 45° -> 15° -> 自由角度
+const VOICE_AUTO_KEY = 'measure_voice_auto_v1';
 
 class MeasureApp {
   constructor() {
@@ -22,13 +24,16 @@ class MeasureApp {
     this.showCheckLines = true;
     this.toastTimer = null;
 
-    // 鍵盤彈窗狀態
+    // 鍵盤彈窗與雙軌語音狀態
     this.keypadCtx = null; // { kind: 'new-seg'|'edit-seg'|'new-check'|'edit-check', ... }
     this.keypadBuffer = '';
     this.keypadFreshReplace = false; // 編輯既定值時，按第一個數字直接覆寫
     this.resizeMode = 'shift_downstream'; // 'shift_downstream' | 'move_end_only'
+    this.voiceAutoListen = this.loadVoiceAutoPref();
+    this.dictationConfirmTimer = null;
 
     this.bindDom();
+    this.initVoice();
     this.initCanvas();
     this.bindUiEvents();
     this.lastHistoryLen = this.store.history.length;
@@ -84,6 +89,11 @@ class MeasureApp {
       checkLabelInput: document.getElementById('checkLabelInput'),
       noteRow: document.getElementById('noteRow'),
       itemNoteInput: document.getElementById('itemNoteInput'),
+      btnVoiceStart: document.getElementById('btnVoiceStart'),
+      voiceBtnText: document.getElementById('voiceBtnText'),
+      voiceDictationInput: document.getElementById('voiceDictationInput'),
+      btnVoiceAuto: document.getElementById('btnVoiceAuto'),
+      voiceStatus: document.getElementById('voiceStatus'),
       keypadValue: document.getElementById('keypadValue'),
       btnKeypadDelete: document.getElementById('btnKeypadDelete'),
       btnKeypadZeroPad: document.getElementById('btnKeypadZeroPad'),
@@ -268,6 +278,27 @@ class MeasureApp {
 
     this.el.btnKeypadConfirm.addEventListener('click', () => this.confirmKeypad());
     this.el.btnKeypadDelete.addEventListener('click', () => this.deleteFromKeypad());
+
+    // 雙軌語音控制：軌道 1（一鍵語音＋自動聽）與 軌道 2（離線鍵盤語音框）
+    this.el.btnVoiceStart.addEventListener('click', () => {
+      if (this.voiceCtrl.listening) {
+        this.voiceCtrl.stop();
+      } else {
+        this.el.voiceDictationInput.blur();
+        this.voiceCtrl.start();
+      }
+    });
+
+    this.el.btnVoiceAuto.addEventListener('click', () => {
+      this.voiceAutoListen = !this.voiceAutoListen;
+      this.saveVoiceAutoPref(this.voiceAutoListen);
+      this.el.btnVoiceAuto.classList.toggle('active', this.voiceAutoListen);
+      this.showToast(this.voiceAutoListen ? '已開啟「自動聽」：畫完線會自動收音' : '已關閉自動語音收音');
+    });
+
+    this.el.voiceDictationInput.addEventListener('input', () => {
+      this.handleOfflineDictationInput(this.el.voiceDictationInput.value);
+    });
 
     // 雙模式修改切換（自動整體平移 vs 僅移終點）
     [this.el.optShiftDownstream, this.el.optMoveEndOnly].forEach((btn) => {
@@ -465,6 +496,7 @@ class MeasureApp {
     this.renderKeypadValue();
     this.el.keypadModal.classList.remove('hidden');
     if (this.pushBackGuard) this.pushBackGuard();
+    this.prepareVoiceOnOpen(true);
   }
 
   openKeypadForEditSegment(seg) {
@@ -486,6 +518,7 @@ class MeasureApp {
     this.renderKeypadValue();
     this.el.keypadModal.classList.remove('hidden');
     if (this.pushBackGuard) this.pushBackGuard();
+    this.prepareVoiceOnOpen(false);
   }
 
   openKeypadForNewCheckLine(draft) {
@@ -514,6 +547,7 @@ class MeasureApp {
     this.renderKeypadValue();
     this.el.keypadModal.classList.remove('hidden');
     if (this.pushBackGuard) this.pushBackGuard();
+    this.prepareVoiceOnOpen(true);
   }
 
   openKeypadForEditCheckLine(cl) {
@@ -539,6 +573,110 @@ class MeasureApp {
     this.renderKeypadValue();
     this.el.keypadModal.classList.remove('hidden');
     if (this.pushBackGuard) this.pushBackGuard();
+    this.prepareVoiceOnOpen(false);
+  }
+
+  // ==================== 雙軌語音輸入邏輯 ====================
+
+  loadVoiceAutoPref() {
+    try {
+      return localStorage.getItem(VOICE_AUTO_KEY) === '1';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  saveVoiceAutoPref(enabled) {
+    try {
+      localStorage.setItem(VOICE_AUTO_KEY, enabled ? '1' : '0');
+    } catch (_) {
+      // 忽略無權限寫入
+    }
+  }
+
+  initVoice() {
+    this.voiceCtrl = new VoiceInputController({
+      onStateChange: (isListening) => {
+        this.el.btnVoiceStart.classList.toggle('listening', isListening);
+        this.el.voiceBtnText.textContent = isListening ? '聆聽中' : '語音';
+        if (isListening) {
+          this.setVoiceStatus('正在聆聽… 請唸尺寸（如：三百二十五點五、兩米八）', 'warn');
+        }
+      },
+      onResult: (transcript, isFinal) => {
+        const parsed = parseSpokenCm(transcript);
+        if (parsed && parsed.value >= MIN_SEGMENT_CM) {
+          this.keypadBuffer = formatCm(parsed.value);
+          this.keypadFreshReplace = false;
+          this.renderKeypadValue();
+          this.setVoiceStatus(`辨識「${transcript}」→ ${formatCm(parsed.value)} cm`, 'ok');
+          if (isFinal && parsed.autoConfirm) {
+            this.voiceCtrl.stop();
+            this.confirmKeypad();
+          }
+        } else if (isFinal) {
+          this.setVoiceStatus(`無法解析「${transcript}」，請再唸一次或用鍵盤輸入`, 'err');
+        } else {
+          this.setVoiceStatus(`聽取中：「${transcript}」…`, 'warn');
+        }
+      },
+      onError: (msg) => {
+        this.setVoiceStatus(msg, 'err');
+      }
+    });
+  }
+
+  setVoiceStatus(text, tone = '') {
+    this.el.voiceStatus.textContent = text;
+    this.el.voiceStatus.className = `voice-status${tone ? ` ${tone}` : ''}`;
+  }
+
+  prepareVoiceOnOpen(isNewEntry) {
+    if (this.dictationConfirmTimer) {
+      clearTimeout(this.dictationConfirmTimer);
+      this.dictationConfirmTimer = null;
+    }
+    this.el.voiceDictationInput.value = '';
+    this.el.btnVoiceAuto.classList.toggle('active', this.voiceAutoListen);
+    this.setVoiceStatus('支援口語：三百二十五點五、兩米八、一百五（尾音「確認」自動套用）');
+
+    if (isNewEntry && this.voiceAutoListen) {
+      if (this.voiceCtrl.supported && navigator.onLine !== false) {
+        setTimeout(() => {
+          if (this.keypadCtx) this.voiceCtrl.start();
+        }, 120);
+      } else {
+        this.setVoiceStatus('離線模式：點上方「離線語音框」按手機鍵盤 🎤 即可離線語音輸入', 'warn');
+      }
+    }
+  }
+
+  handleOfflineDictationInput(rawText) {
+    if (this.dictationConfirmTimer) {
+      clearTimeout(this.dictationConfirmTimer);
+      this.dictationConfirmTimer = null;
+    }
+    const trimmed = (rawText || '').trim();
+    if (!trimmed) {
+      this.setVoiceStatus('支援口語：三百二十五點五、兩米八、一百五（尾音「確認」自動套用）');
+      return;
+    }
+
+    const parsed = parseSpokenCm(trimmed);
+    if (parsed && parsed.value >= MIN_SEGMENT_CM) {
+      this.keypadBuffer = formatCm(parsed.value);
+      this.keypadFreshReplace = false;
+      this.renderKeypadValue();
+      this.setVoiceStatus(`離線解析「${trimmed}」→ ${formatCm(parsed.value)} cm`, 'ok');
+
+      if (parsed.autoConfirm) {
+        this.dictationConfirmTimer = setTimeout(() => {
+          if (this.keypadCtx) this.confirmKeypad();
+        }, 400);
+      }
+    } else {
+      this.setVoiceStatus(`解析中：「${trimmed}」…（可唸如 兩米八 或 325.5）`, 'warn');
+    }
   }
 
   updateResizeModeUi() {
@@ -705,6 +843,12 @@ class MeasureApp {
   }
 
   closeKeypad() {
+    if (this.voiceCtrl) this.voiceCtrl.stop();
+    if (this.dictationConfirmTimer) {
+      clearTimeout(this.dictationConfirmTimer);
+      this.dictationConfirmTimer = null;
+    }
+    this.el.voiceDictationInput.blur();
     this.keypadCtx = null;
     this.el.keypadModal.classList.add('hidden');
   }
