@@ -1397,3 +1397,255 @@ export function chooseGridStepCm(scalePxPerCm) {
   }
   return 1000;
 }
+
+function normalizeAngleRad(rad) {
+  let a = rad;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a <= -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+/**
+ * 尋找對角檢核線兩端點之間由「兩面實牆交會」構成的三邊定位候選組合
+ */
+export function findTriangulationCandidates(startAnchor, endAnchor, targetDiagCm, project, nodeMap = null) {
+  if (!startAnchor || !endAnchor || startAnchor.type !== 'node' || endAnchor.type !== 'node') {
+    return {
+      hasTwoWallPath: false,
+      validCandidates: [],
+      reason: '需為連接兩處「牆角端點」的對角檢核線才可使用三邊定位'
+    };
+  }
+
+  const nodeAId = startAnchor.nodeId;
+  const nodeCId = endAnchor.nodeId;
+  if (!nodeAId || !nodeCId || nodeAId === nodeCId) {
+    return { hasTwoWallPath: false, validCandidates: [], reason: '起終點必須是不同的牆角端點' };
+  }
+
+  const nMap = nodeMap || getNodeMap(project);
+  const nodeA = nMap.get(nodeAId);
+  const nodeC = nMap.get(nodeCId);
+  if (!nodeA || !nodeC) {
+    return { hasTwoWallPath: false, validCandidates: [], reason: '找不到牆角端點座標' };
+  }
+
+  // 建立無向鄰接表（排除跨牆視覺橋接線段）
+  const adj = new Map();
+  for (const n of project.nodes) adj.set(n.id, []);
+  project.segments.forEach((seg, segIdx) => {
+    if (seg.isBridge) return;
+    if (!adj.has(seg.startNodeId) || !adj.has(seg.endNodeId)) return;
+    adj.get(seg.startNodeId).push({ seg, segIdx, neighborId: seg.endNodeId });
+    adj.get(seg.endNodeId).push({ seg, segIdx, neighborId: seg.startNodeId });
+  });
+
+  const fromA = new Map();
+  for (const edge of adj.get(nodeAId) || []) {
+    if (edge.neighborId === nodeCId) continue;
+    if (!fromA.has(edge.neighborId)) fromA.set(edge.neighborId, []);
+    fromA.get(edge.neighborId).push(edge);
+  }
+
+  const rawPairs = [];
+  const seenKey = new Set();
+  for (const edgeC of adj.get(nodeCId) || []) {
+    const hingeId = edgeC.neighborId;
+    if (!fromA.has(hingeId)) continue;
+    for (const edgeA of fromA.get(hingeId)) {
+      if (edgeA.seg.id === edgeC.seg.id) continue;
+      const key = edgeA.segIdx < edgeC.segIdx
+        ? `${edgeA.seg.id}|${edgeC.seg.id}`
+        : `${edgeC.seg.id}|${edgeA.seg.id}`;
+      if (seenKey.has(key)) continue;
+      seenKey.add(key);
+      rawPairs.push({ edgeA, edgeC, hingeId });
+    }
+  }
+
+  if (rawPairs.length === 0) {
+    return {
+      hasTwoWallPath: false,
+      validCandidates: [],
+      reason: '兩端之間沒有相鄰兩面牆構成的夾角'
+    };
+  }
+
+  rawPairs.sort((p1, p2) => {
+    const p1Consec = Math.abs(p1.edgeA.segIdx - p1.edgeC.segIdx) === 1 ? 0 : 1;
+    const p2Consec = Math.abs(p2.edgeA.segIdx - p2.edgeC.segIdx) === 1 ? 0 : 1;
+    if (p1Consec !== p2Consec) return p1Consec - p2Consec;
+    const max1 = Math.max(p1.edgeA.segIdx, p1.edgeC.segIdx);
+    const max2 = Math.max(p2.edgeA.segIdx, p2.edgeC.segIdx);
+    if (max1 !== max2) return max1 - max2;
+    return Math.min(p1.edgeA.segIdx, p1.edgeC.segIdx) - Math.min(p2.edgeA.segIdx, p2.edgeC.segIdx);
+  });
+
+  const validCandidates = [];
+  let lastInvalidReason = '';
+
+  for (const pair of rawPairs) {
+    const hingeNode = nMap.get(pair.hingeId);
+    if (!hingeNode) continue;
+
+    // 繪製順序較前者維持固定，較後者繞共同轉角旋轉
+    const aFirst = pair.edgeA.segIdx <= pair.edgeC.segIdx;
+    const fixedSeg = aFirst ? pair.edgeA.seg : pair.edgeC.seg;
+    const movingSeg = aFirst ? pair.edgeC.seg : pair.edgeA.seg;
+    const movingSegIdx = aFirst ? pair.edgeC.segIdx : pair.edgeA.segIdx;
+    const fixedAnchorNode = aFirst ? nodeA : nodeC;
+    const movingTipNode = aFirst ? nodeC : nodeA;
+
+    const lenFixed = distance(hingeNode, fixedAnchorNode);
+    const lenMoving = distance(hingeNode, movingTipNode);
+    if (lenFixed < MIN_SEGMENT_CM || lenMoving < MIN_SEGMENT_CM) continue;
+
+    const minDiag = Math.abs(lenFixed - lenMoving);
+    const maxDiag = lenFixed + lenMoving;
+    if (!Number.isFinite(targetDiagCm) || targetDiagCm <= minDiag + 0.05 || targetDiagCm >= maxDiag - 0.05) {
+      lastInvalidReason = `對角實測需介於 ${formatCm(minDiag)} ～ ${formatCm(maxDiag)} cm 才能構成三角形`;
+      continue;
+    }
+
+    const cosRaw = (lenFixed * lenFixed + lenMoving * lenMoving - targetDiagCm * targetDiagCm) / (2 * lenFixed * lenMoving);
+    const cosClamped = Math.max(-0.999999, Math.min(0.999999, cosRaw));
+    const targetAngleRad = Math.acos(cosClamped);
+
+    const angFixed = Math.atan2(fixedAnchorNode.y - hingeNode.y, fixedAnchorNode.x - hingeNode.x);
+    const angMoving = Math.atan2(movingTipNode.y - hingeNode.y, movingTipNode.x - hingeNode.x);
+    const curSigned = normalizeAngleRad(angMoving - angFixed);
+    const curAngleRad = Math.abs(curSigned);
+    const sign = curSigned >= 0 ? 1 : -1;
+
+    const targetMovingAngle = angFixed + sign * targetAngleRad;
+    const rotateDeltaRad = normalizeAngleRad(targetMovingAngle - angMoving);
+
+    validCandidates.push({
+      hingeNodeId: hingeNode.id,
+      fixedAnchorNodeId: fixedAnchorNode.id,
+      movingTipNodeId: movingTipNode.id,
+      fixedSegmentId: fixedSeg.id,
+      movingSegmentId: movingSeg.id,
+      movingSegmentIdx: movingSegIdx,
+      lenFixed: round1(lenFixed),
+      lenMoving: round1(lenMoving),
+      targetDiagCm: round1(targetDiagCm),
+      curAngleDeg: round1(radToDeg(curAngleRad)),
+      targetAngleDeg: round1(radToDeg(targetAngleRad)),
+      deltaAngleDeg: round1(radToDeg(targetAngleRad - curAngleRad)),
+      rotateDeltaRad
+    });
+  }
+
+  return {
+    hasTwoWallPath: true,
+    validCandidates,
+    reason: validCandidates.length > 0 ? '' : (lastInvalidReason || '無法構成有效三角形')
+  };
+}
+
+/**
+ * 依三邊定位候選結果，將移動牆及其下游連通結構繞共同轉角旋轉至目標斜角
+ */
+export function calibrateCornerByTriangle(project, candidate) {
+  if (!candidate) return { ok: false, message: '無效的三邊定位目標' };
+  const nodeMap = getNodeMap(project);
+  const hingeNode = nodeMap.get(candidate.hingeNodeId);
+  const fixedNode = nodeMap.get(candidate.fixedAnchorNodeId);
+  const movingTipNode = nodeMap.get(candidate.movingTipNodeId);
+  const movingSegIndex = project.segments.findIndex((s) => s.id === candidate.movingSegmentId);
+  if (!hingeNode || !fixedNode || !movingTipNode || movingSegIndex < 0) {
+    return { ok: false, message: '找不到對應牆線或轉角端點' };
+  }
+
+  // 建立排除移動牆段後的連通圖（保留跨牆橋接段，讓跨牆分支一併剛性旋轉）
+  const adj = new Map();
+  for (const n of project.nodes) adj.set(n.id, []);
+  for (const s of project.segments) {
+    if (s.id === candidate.movingSegmentId) continue;
+    if (adj.has(s.startNodeId) && adj.has(s.endNodeId)) {
+      adj.get(s.startNodeId).push(s.endNodeId);
+      adj.get(s.endNodeId).push(s.startNodeId);
+    }
+  }
+
+  const visitedFromTip = new Set([movingTipNode.id]);
+  const q1 = [movingTipNode.id];
+  let isClosedLoop = false;
+  while (q1.length > 0) {
+    const curr = q1.shift();
+    for (const next of adj.get(curr) || []) {
+      if (next === hingeNode.id || next === fixedNode.id) {
+        isClosedLoop = true;
+        continue;
+      }
+      if (!visitedFromTip.has(next)) {
+        visitedFromTip.add(next);
+        q1.push(next);
+      }
+    }
+  }
+
+  let shiftSet;
+  if (!isClosedLoop) {
+    shiftSet = visitedFromTip;
+  } else {
+    const anchoredUpstream = new Set([hingeNode.id, fixedNode.id]);
+    for (let i = 0; i < movingSegIndex; i++) {
+      anchoredUpstream.add(project.segments[i].startNodeId);
+      anchoredUpstream.add(project.segments[i].endNodeId);
+    }
+    anchoredUpstream.delete(movingTipNode.id);
+
+    shiftSet = new Set([movingTipNode.id]);
+    const q2 = [movingTipNode.id];
+    while (q2.length > 0) {
+      const curr = q2.shift();
+      for (const next of adj.get(curr) || []) {
+        if (anchoredUpstream.has(next) || shiftSet.has(next)) continue;
+        shiftSet.add(next);
+        q2.push(next);
+      }
+    }
+  }
+
+  const cosD = Math.cos(candidate.rotateDeltaRad);
+  const sinD = Math.sin(candidate.rotateDeltaRad);
+  const cx = hingeNode.x;
+  const cy = hingeNode.y;
+
+  for (const nid of shiftSet) {
+    const n = nodeMap.get(nid);
+    if (!n) continue;
+    const vx = n.x - cx;
+    const vy = n.y - cy;
+    n.x = cx + vx * cosD - vy * sinD;
+    n.y = cy + vx * sinD + vy * cosD;
+  }
+
+  let affectedOthers = 0;
+  for (const s of project.segments) {
+    const mStart = shiftSet.has(s.startNodeId);
+    const mEnd = shiftSet.has(s.endNodeId);
+    if (!mStart && !mEnd) continue;
+    const p1 = nodeMap.get(s.startNodeId);
+    const p2 = nodeMap.get(s.endNodeId);
+    if (!p1 || !p2) continue;
+    s.angleDeg = radToDeg(Math.atan2(p2.y - p1.y, p2.x - p1.x));
+    if (mStart !== mEnd && s.id !== candidate.movingSegmentId) {
+      s.length = round1(distance(p1, p2));
+      affectedOthers += 1;
+    }
+  }
+
+  syncCheckLines(project);
+  syncBeams(project);
+
+  return {
+    ok: true,
+    curAngleDeg: candidate.curAngleDeg,
+    targetAngleDeg: candidate.targetAngleDeg,
+    movedCount: shiftSet.size,
+    affectedOthers
+  };
+}

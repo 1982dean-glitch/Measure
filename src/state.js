@@ -8,6 +8,8 @@ import {
   resizeSegmentInProject,
   splitSegmentInProject,
   mergeCollinearWallsInProject,
+  findTriangulationCandidates,
+  calibrateCornerByTriangle,
   syncCheckLines,
   syncBeams
 } from './geometry.js';
@@ -764,6 +766,32 @@ export class MeasureStore {
     if (this.selectedCheckLineId === checkLineId) this.selectedCheckLineId = null;
     this.saveToStorage();
     this.notify();
+  }
+
+  // 依對角檢核線實測值進行三邊定位，校正相鄰兩牆夾角（支援一鍵復原）
+  calibrateAngleByCheckLine(checkLineId, candidateIndex = 0) {
+    const p = this.project;
+    const cl = (p.checkLines || []).find((c) => c.id === checkLineId);
+    if (!cl) return { ok: false, message: '找不到檢核線' };
+
+    const check = findTriangulationCandidates(cl.start, cl.end, cl.measuredLength, p);
+    if (check.validCandidates.length === 0) {
+      return { ok: false, message: check.reason || '無法進行三邊定位校正' };
+    }
+
+    const safeIdx = Math.max(0, Math.min(check.validCandidates.length - 1, candidateIndex));
+    const cand = check.validCandidates[safeIdx];
+
+    this.pushHistory();
+    const res = calibrateCornerByTriangle(p, cand);
+    if (!res.ok) {
+      this.history.pop();
+      return res;
+    }
+
+    this.saveToStorage();
+    this.notify();
+    return res;
   }
 
   // ==================== 天花／樓板高程（SH / CH）與局部落差區 ====================

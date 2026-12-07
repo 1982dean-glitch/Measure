@@ -12,6 +12,7 @@ import {
   getSlabHeightCm,
   getFloorLevelCm,
   evaluateMathExpression,
+  findTriangulationCandidates,
   detectWallCrossing
 } from './geometry.js';
 import { MeasureStore } from './state.js';
@@ -140,6 +141,10 @@ class MeasureApp {
       checkMetaBox: document.getElementById('checkMetaBox'),
       checkComputedVal: document.getElementById('checkComputedVal'),
       checkDiffVal: document.getElementById('checkDiffVal'),
+      checkTriangulateRow: document.getElementById('checkTriangulateRow'),
+      btnCalibrateAngle: document.getElementById('btnCalibrateAngle'),
+      triCalibrateLabel: document.getElementById('triCalibrateLabel'),
+      btnSwapTriCorner: document.getElementById('btnSwapTriCorner'),
       checkLabelInput: document.getElementById('checkLabelInput'),
       beamMetaBox: document.getElementById('beamMetaBox'),
       beamSlabRefVal: document.getElementById('beamSlabRefVal'),
@@ -500,6 +505,12 @@ class MeasureApp {
       if (!this.keypadCtx || this.keypadCtx.kind !== 'branch-seg') return;
       this.keypadBuffer = formatCm(this.keypadCtx.segLength / 2);
       this.keypadFreshReplace = true;
+      this.renderKeypadValue();
+    });
+
+    this.el.btnCalibrateAngle.addEventListener('click', () => this.applyTriangulationFromKeypad());
+    this.el.btnSwapTriCorner.addEventListener('click', () => {
+      this.checkTriCandidateIdx = (this.checkTriCandidateIdx || 0) + 1;
       this.renderKeypadValue();
     });
 
@@ -1216,6 +1227,7 @@ class MeasureApp {
     };
     this.keypadBuffer = '';
     this.keypadFreshReplace = false;
+    this.checkTriCandidateIdx = 0;
 
     this.el.keypadTitle.textContent = '輸入十字 / 對角檢核尺寸';
     this.el.keypadSubtitle.textContent = '請輸入現場實測淨距（cm，精度 0.0），即時比對圖面誤差';
@@ -1242,6 +1254,7 @@ class MeasureApp {
     };
     this.keypadBuffer = formatCm(cl.measuredLength);
     this.keypadFreshReplace = true;
+    this.checkTriCandidateIdx = 0;
 
     this.el.keypadTitle.textContent = '編輯檢核線';
     this.el.keypadSubtitle.textContent = '修改現場實測尺寸或標籤，即時重新比對圖面距離';
@@ -1749,6 +1762,37 @@ class MeasureApp {
         this.el.checkDiffVal.textContent = '--';
         this.el.checkDiffVal.className = '';
       }
+
+      const clObj = this.keypadCtx.kind === 'edit-check'
+        ? (this.store.project.checkLines || []).find((c) => c.id === this.keypadCtx.checkLineId)
+        : this.keypadCtx.draft;
+      if (clObj) {
+        const tri = findTriangulationCandidates(clObj.start, clObj.end, val, this.store.project);
+        if (tri.hasTwoWallPath && tri.validCandidates.length > 0) {
+          const idx = (this.checkTriCandidateIdx || 0) % tri.validCandidates.length;
+          const cand = tri.validCandidates[idx];
+          this.el.checkTriangulateRow.classList.remove('hidden');
+          this.el.btnSwapTriCorner.classList.toggle('hidden', tri.validCandidates.length <= 1);
+          if (Math.abs(cand.deltaAngleDeg) < 0.05) {
+            this.el.triCalibrateLabel.textContent = `夾角已吻合（${cand.curAngleDeg.toFixed(1)}°）`;
+            this.el.btnCalibrateAngle.disabled = true;
+          } else {
+            this.el.triCalibrateLabel.textContent = `依對角校正夾角：${cand.curAngleDeg.toFixed(1)}° → ${cand.targetAngleDeg.toFixed(1)}°`;
+            this.el.btnCalibrateAngle.disabled = false;
+          }
+        } else if (tri.hasTwoWallPath && Number.isFinite(val) && val > 0 && tri.reason) {
+          this.el.checkTriangulateRow.classList.remove('hidden');
+          this.el.btnSwapTriCorner.classList.add('hidden');
+          this.el.triCalibrateLabel.textContent = tri.reason;
+          this.el.btnCalibrateAngle.disabled = true;
+        } else {
+          this.el.checkTriangulateRow.classList.add('hidden');
+        }
+      } else {
+        this.el.checkTriangulateRow.classList.add('hidden');
+      }
+    } else {
+      this.el.checkTriangulateRow.classList.add('hidden');
     }
 
     if (this.keypadCtx && (this.keypadCtx.kind === 'new-beam' || this.keypadCtx.kind === 'edit-beam')) {
@@ -1776,6 +1820,66 @@ class MeasureApp {
     }
   }
 
+  buildKeypadFormulaParts(evalRes, rounded, isFlZone) {
+    const exprText = evalRes && evalRes.hasOperator
+      ? this.keypadBuffer.trim().replace(/\*/g, '×').replace(/\//g, '÷')
+      : (this.lastEvaluatedFormula ? this.lastEvaluatedFormula.replace(/\*/g, '×').replace(/\//g, '÷') : '');
+    const valDisplayForNote = isFlZone ? formatSignedCm(rounded) : formatCm(rounded);
+    const formulaNote = exprText ? `算式: ${exprText} = ${valDisplayForNote}` : '';
+    const mergeFormulaNote = (existingNote) => {
+      const clean = (existingNote || '').trim();
+      if (!formulaNote) return clean;
+      if (!clean) return formulaNote;
+      if (clean.includes(formulaNote)) return clean;
+      if (/^算式:\s/.test(clean) && !clean.includes('；')) return formulaNote;
+      return `${clean}；${formulaNote}`;
+    };
+    return { exprText, formulaNote, mergeFormulaNote };
+  }
+
+  applyTriangulationFromKeypad() {
+    if (!this.keypadCtx || (this.keypadCtx.kind !== 'new-check' && this.keypadCtx.kind !== 'edit-check')) return;
+    const evalRes = evaluateMathExpression(this.keypadBuffer);
+    const val = evalRes ? evalRes.value : NaN;
+    if (!Number.isFinite(val) || val < MIN_SEGMENT_CM || val > MAX_CHECKLINE_CM) {
+      this.showToast(`請輸入 ${MIN_SEGMENT_CM.toFixed(1)} ～ ${MAX_CHECKLINE_CM.toFixed(1)} cm 的有效對角距離`);
+      return;
+    }
+
+    const rounded = round1(val);
+    const { mergeFormulaNote } = this.buildKeypadFormulaParts(evalRes, rounded, false);
+    const label = this.el.checkLabelInput.value || '';
+    const note = mergeFormulaNote(this.el.itemNoteInput.value);
+    const ctx = this.keypadCtx;
+    const candIdx = this.checkTriCandidateIdx || 0;
+    this.closeKeypad();
+
+    let targetCheckId = ctx.checkLineId;
+    if (ctx.kind === 'new-check') {
+      const cl = this.store.addCheckLine({
+        start: ctx.draft.start,
+        end: ctx.draft.end,
+        measuredLength: rounded,
+        label,
+        note
+      });
+      targetCheckId = cl.id;
+    } else {
+      this.store.updateCheckLine(targetCheckId, {
+        measuredLength: rounded,
+        label,
+        note
+      });
+    }
+
+    const triRes = this.store.calibrateAngleByCheckLine(targetCheckId, candIdx);
+    if (triRes.ok) {
+      this.showToast(`已依三邊定位校正夾角：${triRes.curAngleDeg.toFixed(1)}° → ${triRes.targetAngleDeg.toFixed(1)}°`);
+    } else {
+      this.showToast(triRes.message || '無法依對角校正夾角');
+    }
+  }
+
   confirmKeypad() {
     if (!this.keypadCtx) return;
     const isFlZone = this.isFloorZoneCtx();
@@ -1797,19 +1901,7 @@ class MeasureApp {
     }
 
     const rounded = round1(val);
-    const exprText = evalRes && evalRes.hasOperator
-      ? this.keypadBuffer.trim().replace(/\*/g, '×').replace(/\//g, '÷')
-      : (this.lastEvaluatedFormula ? this.lastEvaluatedFormula.replace(/\*/g, '×').replace(/\//g, '÷') : '');
-    const valDisplayForNote = isFlZone ? formatSignedCm(rounded) : formatCm(rounded);
-    const formulaNote = exprText ? `算式: ${exprText} = ${valDisplayForNote}` : '';
-    const mergeFormulaNote = (existingNote) => {
-      const clean = (existingNote || '').trim();
-      if (!formulaNote) return clean;
-      if (!clean) return formulaNote;
-      if (clean.includes(formulaNote)) return clean;
-      if (/^算式:\s/.test(clean) && !clean.includes('；')) return formulaNote;
-      return `${clean}；${formulaNote}`;
-    };
+    const { exprText, formulaNote, mergeFormulaNote } = this.buildKeypadFormulaParts(evalRes, rounded, isFlZone);
 
     const ctx = this.keypadCtx;
     this.closeKeypad();
@@ -2046,6 +2138,9 @@ class MeasureApp {
       this.el.checkListContainer.innerHTML = '';
       for (const { cl, ev } of evaluated) {
         const diffCls = ev.status === 'ok' ? 'diff-ok' : ev.status === 'warn' ? 'diff-warn' : 'diff-bad';
+        const tri = findTriangulationCandidates(cl.start, cl.end, cl.measuredLength, p);
+        const triCand = tri.validCandidates.length > 0 ? tri.validCandidates[0] : null;
+        const canCalibrate = Boolean(triCand && Math.abs(triCand.deltaAngleDeg) >= 0.05);
         const row = document.createElement('div');
         row.className = 'list-item';
         row.innerHTML = `
@@ -2057,10 +2152,23 @@ class MeasureApp {
             </div>
           </div>
           <div class="list-item-actions">
+            ${canCalibrate ? `<button class="mini-btn accent" type="button" data-action="tri">校正 ${triCand.targetAngleDeg.toFixed(1)}°</button>` : ''}
             <button class="mini-btn" type="button" data-action="edit">編輯</button>
             <button class="mini-btn danger" type="button" data-action="del">刪除</button>
           </div>
         `;
+        const triBtn = row.querySelector('[data-action="tri"]');
+        if (triBtn) {
+          triBtn.addEventListener('click', () => {
+            const triRes = this.store.calibrateAngleByCheckLine(cl.id, 0);
+            if (triRes.ok) {
+              this.showToast(`已依三邊定位校正夾角：${triRes.curAngleDeg.toFixed(1)}° → ${triRes.targetAngleDeg.toFixed(1)}°`);
+              this.openCheckListModal();
+            } else {
+              this.showToast(triRes.message || '無法依對角校正夾角');
+            }
+          });
+        }
         row.querySelector('[data-action="edit"]').addEventListener('click', () => {
           this.el.checkListModal.classList.add('hidden');
           this.openKeypadForEditCheckLine(cl);
