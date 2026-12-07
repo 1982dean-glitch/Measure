@@ -142,18 +142,19 @@
           "openings": {
             "type": "array",
             "default": [],
-            "description": "[未來擴充] 門窗開口定義（v0.1 固定為空陣列）",
+            "description": "門窗開口定義（支援單開門、拉門、窗戶）",
             "items": {
               "type": "object",
               "required": ["id", "kind", "offsetFromStartCm", "widthCm"],
               "properties": {
                 "id": { "type": "string" },
-                "kind": { "type": "string", "enum": ["door", "window", "opening"] },
+                "kind": { "type": "string", "enum": ["door", "sliding_door", "window", "opening"] },
                 "offsetFromStartCm": { "type": "number", "minimum": 0 },
                 "widthCm": { "type": "number", "exclusiveMinimum": 0 },
                 "heightCm": { "type": "number", "exclusiveMinimum": 0 },
                 "sillHeightCm": { "type": "number", "minimum": 0 },
-                "swingDirection": { "type": "string" }
+                "swingSide": { "type": "string", "enum": ["left", "right"] },
+                "hingeSide": { "type": "string", "enum": ["start", "end"] }
               }
             }
           }

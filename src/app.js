@@ -87,6 +87,29 @@ class MeasureApp {
       segWallSideGroup: document.getElementById('segWallSideGroup'),
       segWallPresetGroup: document.getElementById('segWallPresetGroup'),
       segWallCustomInput: document.getElementById('segWallCustomInput'),
+      btnAddOpening: document.getElementById('btnAddOpening'),
+      segOpeningsList: document.getElementById('segOpeningsList'),
+
+      // 方式 A：門窗彈窗
+      openingModal: document.getElementById('openingModal'),
+      openingModalTitle: document.getElementById('openingModalTitle'),
+      openingModalSub: document.getElementById('openingModalSub'),
+      btnCloseOpeningModal: document.getElementById('btnCloseOpeningModal'),
+      openingKindGroup: document.getElementById('openingKindGroup'),
+      openingAnchorGroup: document.getElementById('openingAnchorGroup'),
+      btnCenterOpening: document.getElementById('btnCenterOpening'),
+      openingOffsetLabel: document.getElementById('openingOffsetLabel'),
+      openingOffsetInput: document.getElementById('openingOffsetInput'),
+      openingWidthInput: document.getElementById('openingWidthInput'),
+      openingWidthPresets: document.getElementById('openingWidthPresets'),
+      openingDoorOptions: document.getElementById('openingDoorOptions'),
+      openingSwingGroup: document.getElementById('openingSwingGroup'),
+      openingHingeGroup: document.getElementById('openingHingeGroup'),
+      openingHeightInput: document.getElementById('openingHeightInput'),
+      openingSillField: document.getElementById('openingSillField'),
+      openingSillInput: document.getElementById('openingSillInput'),
+      btnSaveOpening: document.getElementById('btnSaveOpening'),
+      btnDeleteOpening: document.getElementById('btnDeleteOpening'),
 
       // 全域預設牆厚彈窗
       wallDefaultModal: document.getElementById('wallDefaultModal'),
@@ -197,6 +220,11 @@ class MeasureApp {
       const depth = e.state && typeof e.state.depth === 'number' ? e.state.depth : 0;
 
       // 1. 若有開啟的彈窗或抽屜，系統返回優先關閉它
+      if (!this.el.openingModal.classList.contains('hidden')) {
+        this.closeOpeningModal();
+        if (depth === 0) this.pushBackGuard();
+        return;
+      }
       if (this.keypadCtx) {
         this.closeKeypad();
         if (depth === 0) this.pushBackGuard();
@@ -318,6 +346,81 @@ class MeasureApp {
         this.renderSegWallDraft();
       });
     });
+
+    // 方式 A：此牆門窗入口與門窗編輯彈窗事件
+    this.el.btnAddOpening.addEventListener('click', () => {
+      if (!this.keypadCtx || this.keypadCtx.kind !== 'edit-seg') return;
+      const segId = this.keypadCtx.segmentId;
+      this.closeKeypad();
+      this.openOpeningModal(segId, null);
+    });
+
+    this.el.btnCloseOpeningModal.addEventListener('click', () => this.closeOpeningModal());
+    this.el.openingModal.addEventListener('click', (e) => {
+      if (e.target === this.el.openingModal) this.closeOpeningModal();
+    });
+
+    this.el.openingKindGroup.querySelectorAll('.seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!this.openingDraft) return;
+        const nextKind = btn.dataset.kind;
+        this.openingDraft.kind = nextKind;
+        if (!this.openingDraft.editingId && !this.openingDraft.widthTouched) {
+          const defWidth = nextKind === 'door' ? 90 : nextKind === 'sliding_door' ? 160 : 150;
+          this.el.openingWidthInput.value = String(defWidth);
+        }
+        this.renderOpeningModalUi();
+      });
+    });
+
+    this.el.openingWidthInput.addEventListener('input', () => {
+      if (this.openingDraft) this.openingDraft.widthTouched = true;
+      this.syncOpeningWidthChipHighlight();
+    });
+
+    this.el.openingAnchorGroup.querySelectorAll('.side-chip[data-anchor]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!this.openingDraft) return;
+        const nextAnchor = btn.dataset.anchor;
+        if (nextAnchor === this.openingDraft.anchor) return;
+        const seg = this.store.project.segments.find((s) => s.id === this.openingDraft.segmentId);
+        const segLen = seg ? seg.length : 0;
+        const curOff = parseFloat(this.el.openingOffsetInput.value) || 0;
+        const curW = parseFloat(this.el.openingWidthInput.value) || 0;
+        const converted = Math.max(0, round1(segLen - curOff - curW));
+        this.openingDraft.anchor = nextAnchor;
+        this.el.openingOffsetInput.value = String(converted);
+        this.renderOpeningModalUi();
+      });
+    });
+
+    this.el.btnCenterOpening.addEventListener('click', () => {
+      if (!this.openingDraft) return;
+      const seg = this.store.project.segments.find((s) => s.id === this.openingDraft.segmentId);
+      if (!seg) return;
+      const curW = parseFloat(this.el.openingWidthInput.value) || 90;
+      const centered = Math.max(0, round1((seg.length - curW) / 2));
+      this.el.openingOffsetInput.value = String(centered);
+    });
+
+    this.el.openingSwingGroup.querySelectorAll('.seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!this.openingDraft) return;
+        this.openingDraft.swingSide = btn.dataset.swing;
+        this.renderOpeningModalUi();
+      });
+    });
+
+    this.el.openingHingeGroup.querySelectorAll('.seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!this.openingDraft) return;
+        this.openingDraft.hingeSide = btn.dataset.hinge;
+        this.renderOpeningModalUi();
+      });
+    });
+
+    this.el.btnSaveOpening.addEventListener('click', () => this.saveOpeningModal());
+    this.el.btnDeleteOpening.addEventListener('click', () => this.deleteOpeningFromModal());
 
     this.el.btnDisconnect.addEventListener('click', () => {
       this.store.setActiveNode(null);
@@ -603,10 +706,184 @@ class MeasureApp {
 
     this.updateResizeModeUi();
     this.renderSegWallDraft();
+    this.renderSegOpeningsList(seg);
     this.renderKeypadValue();
     this.el.keypadModal.classList.remove('hidden');
     if (this.pushBackGuard) this.pushBackGuard();
     this.prepareVoiceOnOpen(false);
+  }
+
+  // ==================== 方式 A：門窗開口操作 ====================
+
+  renderSegOpeningsList(seg) {
+    const list = Array.isArray(seg.openings) ? seg.openings : [];
+    this.el.segOpeningsList.innerHTML = '';
+    if (list.length === 0) {
+      this.el.segOpeningsList.innerHTML = '<span class="opening-empty-hint">尚未新增門窗（畫布已標示「起／終」端點）</span>';
+      return;
+    }
+
+    const kindName = { door: '單開門', sliding_door: '拉門', window: '窗戶' };
+    for (const op of list) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `opening-chip kind-${op.kind || 'door'}`;
+      btn.textContent = `${kindName[op.kind] || '門窗'} ${formatCm(op.widthCm)} · 距起 ${formatCm(op.offsetFromStartCm)}`;
+      btn.addEventListener('click', () => {
+        this.closeKeypad();
+        this.openOpeningModal(seg.id, op);
+      });
+      this.el.segOpeningsList.appendChild(btn);
+    }
+  }
+
+  openOpeningModal(segmentId, existingOp = null) {
+    const seg = this.store.project.segments.find((s) => s.id === segmentId);
+    if (!seg) return;
+
+    this.store.selectedSegmentId = segmentId;
+    this.canvasCtrl.render();
+
+    const kind = existingOp ? existingOp.kind || 'door' : 'door';
+    const defaultW = kind === 'door' ? 90 : kind === 'sliding_door' ? 160 : 150;
+    const widthCm = existingOp ? existingOp.widthCm : Math.min(defaultW, Math.max(10, round1(seg.length)));
+    const defaultOffset = existingOp ? existingOp.offsetFromStartCm : Math.max(0, round1((seg.length - widthCm) / 2));
+
+    this.openingDraft = {
+      segmentId,
+      editingId: existingOp ? existingOp.id : null,
+      kind,
+      anchor: 'start',
+      swingSide: existingOp && existingOp.swingSide ? existingOp.swingSide : 'left',
+      hingeSide: existingOp && existingOp.hingeSide ? existingOp.hingeSide : 'start',
+      widthTouched: Boolean(existingOp)
+    };
+
+    this.el.openingModalTitle.textContent = existingOp ? '編輯門窗' : '新增門窗';
+    this.el.openingModalSub.textContent = `本牆總長 ${formatCm(seg.length)} cm（畫布已標示 起／終）`;
+    this.el.openingOffsetInput.value = String(defaultOffset);
+    this.el.openingWidthInput.value = String(widthCm);
+    this.el.openingHeightInput.value = existingOp && Number.isFinite(existingOp.heightCm) ? String(existingOp.heightCm) : '';
+    this.el.openingSillInput.value = existingOp && Number.isFinite(existingOp.sillHeightCm) ? String(existingOp.sillHeightCm) : '';
+    this.el.btnDeleteOpening.classList.toggle('hidden', !existingOp);
+
+    this.renderOpeningModalUi();
+    this.el.openingModal.classList.remove('hidden');
+    if (this.pushBackGuard) this.pushBackGuard();
+  }
+
+  renderOpeningModalUi() {
+    if (!this.openingDraft) return;
+    const { kind, anchor, swingSide, hingeSide } = this.openingDraft;
+
+    this.el.openingKindGroup.querySelectorAll('.seg-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.kind === kind);
+    });
+    this.el.openingAnchorGroup.querySelectorAll('.side-chip[data-anchor]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.anchor === anchor);
+    });
+    this.el.openingOffsetLabel.textContent = anchor === 'start' ? '距「起」牆角 (cm)' : '距「終」牆角 (cm)';
+
+    this.el.openingDoorOptions.classList.toggle('hidden', kind !== 'door');
+    this.el.openingSillField.classList.toggle('hidden', kind !== 'window');
+
+    this.el.openingSwingGroup.querySelectorAll('.seg-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.swing === swingSide);
+    });
+    this.el.openingHingeGroup.querySelectorAll('.seg-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.hinge === hingeSide);
+    });
+
+    // 依門窗類型切換常用寬度晶片
+    const presets = kind === 'door' ? [80, 90, 100] : kind === 'sliding_door' ? [120, 160, 200] : [120, 150, 180, 240];
+    this.el.openingWidthPresets.innerHTML = '';
+    for (const w of presets) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'wall-chip';
+      chip.dataset.w = String(w);
+      chip.textContent = `${w} cm`;
+      chip.addEventListener('click', () => {
+        this.el.openingWidthInput.value = String(w);
+        this.openingDraft.widthTouched = true;
+        this.syncOpeningWidthChipHighlight();
+      });
+      this.el.openingWidthPresets.appendChild(chip);
+    }
+    this.syncOpeningWidthChipHighlight();
+  }
+
+  syncOpeningWidthChipHighlight() {
+    const curW = parseFloat(this.el.openingWidthInput.value);
+    this.el.openingWidthPresets.querySelectorAll('.wall-chip').forEach((btn) => {
+      const v = parseFloat(btn.dataset.w);
+      btn.classList.toggle('active', Number.isFinite(curW) && Math.abs(curW - v) < 0.05);
+    });
+  }
+
+  saveOpeningModal() {
+    if (!this.openingDraft) return;
+    const seg = this.store.project.segments.find((s) => s.id === this.openingDraft.segmentId);
+    if (!seg) return;
+
+    const width = parseFloat(this.el.openingWidthInput.value);
+    const rawOffset = parseFloat(this.el.openingOffsetInput.value);
+    if (!Number.isFinite(width) || width < 10) {
+      this.showToast('請輸入至少 10.0 cm 的開口寬度');
+      return;
+    }
+    if (width > seg.length + 0.05) {
+      this.showToast(`開口寬度不可大於此牆總長 (${formatCm(seg.length)} cm)`);
+      return;
+    }
+    if (!Number.isFinite(rawOffset) || rawOffset < 0) {
+      this.showToast('距牆角距離需大於等於 0');
+      return;
+    }
+
+    let offsetFromStart = this.openingDraft.anchor === 'start'
+      ? rawOffset
+      : seg.length - rawOffset - width;
+
+    if (offsetFromStart < -0.1 || offsetFromStart + width > seg.length + 0.1) {
+      this.showToast(`開口超出此牆範圍（總長 ${formatCm(seg.length)} cm），請檢查距離與寬度`);
+      return;
+    }
+    offsetFromStart = Math.max(0, Math.min(seg.length - width, round1(offsetFromStart)));
+
+    const hVal = parseFloat(this.el.openingHeightInput.value);
+    const sVal = parseFloat(this.el.openingSillInput.value);
+    const payload = {
+      kind: this.openingDraft.kind,
+      offsetFromStartCm: offsetFromStart,
+      widthCm: round1(width),
+      heightCm: Number.isFinite(hVal) && hVal > 0 ? round1(hVal) : null,
+      sillHeightCm: this.openingDraft.kind === 'window' && Number.isFinite(sVal) && sVal >= 0 ? round1(sVal) : null,
+      swingSide: this.openingDraft.swingSide,
+      hingeSide: this.openingDraft.hingeSide
+    };
+
+    const kindLabel = payload.kind === 'door' ? '單開門' : payload.kind === 'sliding_door' ? '拉門' : '窗戶';
+    if (this.openingDraft.editingId) {
+      this.store.updateOpening(seg.id, this.openingDraft.editingId, payload);
+      this.showToast(`已更新${kindLabel} ${formatCm(payload.widthCm)} cm`);
+    } else {
+      this.store.addOpening(seg.id, payload);
+      this.showToast(`已新增${kindLabel} ${formatCm(payload.widthCm)} cm`);
+    }
+    this.closeOpeningModal();
+  }
+
+  deleteOpeningFromModal() {
+    if (!this.openingDraft || !this.openingDraft.editingId) return;
+    this.store.deleteOpening(this.openingDraft.segmentId, this.openingDraft.editingId);
+    this.showToast('已刪除門窗');
+    this.closeOpeningModal();
+  }
+
+  closeOpeningModal() {
+    this.openingDraft = null;
+    this.el.openingModal.classList.add('hidden');
   }
 
   // ==================== 牆厚設定輔助 ====================

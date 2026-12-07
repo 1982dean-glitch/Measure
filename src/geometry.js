@@ -473,6 +473,8 @@ export function computeWallGeometries(project, nodeMap = null) {
       segment: seg,
       p1: ep.p1,
       p2: ep.p2,
+      len,
+      range,
       u: { x: ux, y: uy },
       n: { x: nx, y: ny },
       thickness: seg.wall.thicknessCm,
@@ -538,10 +540,202 @@ export function computeWallGeometries(project, nodeMap = null) {
     }
   }
 
-  return items.map((g) => ({
-    ...g,
-    polygon: [g.posStart, g.posEnd, g.negEnd, g.negStart]
-  }));
+  // 依每面牆上的門窗開口自動打斷牆體，保留兩端轉角斜接並於開口兩側乾淨封口
+  const result = [];
+  for (const g of items) {
+    const rawOpenings = Array.isArray(g.segment.openings) ? g.segment.openings : [];
+    const spans = rawOpenings
+      .map((op) => {
+        const a = Math.max(0, Math.min(g.len, Number(op.offsetFromStartCm) || 0));
+        const b = Math.max(a, Math.min(g.len, a + (Number(op.widthCm) || 0)));
+        return [a, b];
+      })
+      .filter(([a, b]) => b - a > 0.1)
+      .sort((x, y) => x[0] - y[0]);
+
+    if (spans.length === 0) {
+      result.push({ ...g, polygon: [g.posStart, g.posEnd, g.negEnd, g.negStart] });
+      continue;
+    }
+
+    // 合併重疊區間
+    const merged = [];
+    for (const sp of spans) {
+      if (!merged.length || sp[0] > merged[merged.length - 1][1] + 1e-4) {
+        merged.push([sp[0], sp[1]]);
+      } else {
+        merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], sp[1]);
+      }
+    }
+
+    // 計算剩餘實體牆段區間
+    const solidRanges = [];
+    let cursor = 0;
+    for (const [oa, ob] of merged) {
+      if (oa > cursor + 0.1) solidRanges.push([cursor, oa]);
+      cursor = ob;
+    }
+    if (g.len > cursor + 0.1) solidRanges.push([cursor, g.len]);
+
+    for (const [s0, s1] of solidRanges) {
+      const atOrigStart = s0 <= 1e-4;
+      const atOrigEnd = Math.abs(s1 - g.len) <= 1e-4;
+
+      const base0 = { x: g.p1.x + g.u.x * s0, y: g.p1.y + g.u.y * s0 };
+      const base1 = { x: g.p1.x + g.u.x * s1, y: g.p1.y + g.u.y * s1 };
+
+      const posStart = atOrigStart
+        ? g.posStart
+        : { x: base0.x + g.n.x * g.range.dPos, y: base0.y + g.n.y * g.range.dPos };
+      const negStart = atOrigStart
+        ? g.negStart
+        : { x: base0.x + g.n.x * g.range.dNeg, y: base0.y + g.n.y * g.range.dNeg };
+      const posEnd = atOrigEnd
+        ? g.posEnd
+        : { x: base1.x + g.n.x * g.range.dPos, y: base1.y + g.n.y * g.range.dPos };
+      const negEnd = atOrigEnd
+        ? g.negEnd
+        : { x: base1.x + g.n.x * g.range.dNeg, y: base1.y + g.n.y * g.range.dNeg };
+
+      result.push({
+        ...g,
+        posStart,
+        posEnd,
+        negStart,
+        negEnd,
+        capStart: atOrigStart ? g.capStart : true,
+        capEnd: atOrigEnd ? g.capEnd : true,
+        polygon: [posStart, posEnd, negEnd, negStart]
+      });
+    }
+  }
+
+  return result;
+}
+
+/**
+ * 計算所有門窗開口的 2D 建築示意幾何（支援：單開門 door、拉門 sliding_door、窗戶 window）
+ * 統一於右手世界座標（Y 向上，cm）輸出，供畫布與 AutoCAD DXF 共用
+ */
+export function computeOpeningGeometries(project, nodeMap = null) {
+  const nMap = nodeMap || getNodeMap(project);
+  const results = [];
+
+  for (const seg of project.segments) {
+    const openings = Array.isArray(seg.openings) ? seg.openings : [];
+    if (openings.length === 0) continue;
+    const ep = getSegmentEndpoints(seg, nMap);
+    if (!ep) continue;
+    const segLen = distance(ep.p1, ep.p2);
+    if (segLen < 1e-6) continue;
+
+    const ux = (ep.p2.x - ep.p1.x) / segLen;
+    const uy = (ep.p2.y - ep.p1.y) / segLen;
+    const nx = -uy; // 左法向量
+    const ny = ux;
+
+    const wallRange = getWallOffsetRange(seg.wall);
+    const dPos = wallRange ? wallRange.dPos : 4;
+    const dNeg = wallRange ? wallRange.dNeg : -4;
+    const dMid = (dPos + dNeg) / 2;
+    const depth = Math.max(6, dPos - dNeg);
+
+    for (const op of openings) {
+      const a = Math.max(0, Math.min(segLen, Number(op.offsetFromStartCm) || 0));
+      const b = Math.max(a, Math.min(segLen, a + (Number(op.widthCm) || 0)));
+      const width = b - a;
+      if (width < 1.0) continue;
+
+      const base1 = { x: ep.p1.x + ux * a, y: ep.p1.y + uy * a };
+      const base2 = { x: ep.p1.x + ux * b, y: ep.p1.y + uy * b };
+      const pt = (along, normalOff) => ({
+        x: ep.p1.x + ux * along + nx * normalOff,
+        y: ep.p1.y + uy * along + ny * normalOff
+      });
+
+      const pos1 = pt(a, dPos);
+      const pos2 = pt(b, dPos);
+      const neg1 = pt(a, dNeg);
+      const neg2 = pt(b, dNeg);
+      const mid1 = pt(a, dMid);
+      const mid2 = pt(b, dMid);
+
+      const item = {
+        segment: seg,
+        opening: op,
+        kind: op.kind || 'door',
+        width,
+        base1,
+        base2,
+        pos1,
+        pos2,
+        neg1,
+        neg2,
+        mid1,
+        mid2,
+        lines: [],
+        arc: null
+      };
+
+      // 開口兩側門框/窗框收邊短線
+      item.lines.push([pos1, neg1], [pos2, neg2]);
+
+      if (item.kind === 'door') {
+        // 單開門：絞鏈點 + 開啟門片直線 + 90° 逆時針標準圓弧
+        const swingLeft = (op.swingSide || 'left') === 'left';
+        const hingeAtEnd = op.hingeSide === 'end';
+        const faceOff = swingLeft ? dPos : dNeg;
+        const swingDirX = swingLeft ? nx : -nx;
+        const swingDirY = swingLeft ? ny : -ny;
+
+        const hinge = hingeAtEnd ? pt(b, faceOff) : pt(a, faceOff);
+        const closedTip = hingeAtEnd ? pt(a, faceOff) : pt(b, faceOff);
+        const openTip = {
+          x: hinge.x + swingDirX * width,
+          y: hinge.y + swingDirY * width
+        };
+
+        item.lines.push([hinge, openTip]);
+
+        // 計算世界座標 CCW（逆時針）90° 弧起訖角度，供 AutoCAD DXF ARC 與 Canvas 共用
+        const angClosed = radToDeg(Math.atan2(closedTip.y - hinge.y, closedTip.x - hinge.x));
+        const angOpen = radToDeg(Math.atan2(openTip.y - hinge.y, openTip.x - hinge.x));
+        const ccwDiff = normalizeDeg(angOpen - angClosed);
+        const startDeg = ccwDiff <= 180 ? angClosed : angOpen;
+        const endDeg = ccwDiff <= 180 ? angOpen : angClosed;
+
+        item.arc = {
+          cx: hinge.x,
+          cy: hinge.y,
+          radius: width,
+          startDeg,
+          endDeg
+        };
+      } else if (item.kind === 'sliding_door') {
+        // 拉門：兩片平行錯開重疊的滑軌門扇線
+        const off1 = dMid + depth * 0.2;
+        const off2 = dMid - depth * 0.2;
+        item.lines.push(
+          [pt(a, off1), pt(a + width * 0.54, off1)],
+          [pt(a + width * 0.46, off2), pt(b, off2)]
+        );
+      } else {
+        // 窗戶：外框雙線 + 中間兩條玻璃平行線
+        const g1 = dMid + depth * 0.18;
+        const g2 = dMid - depth * 0.18;
+        item.lines.push(
+          [pos1, pos2],
+          [neg1, neg2],
+          [pt(a, g1), pt(b, g1)],
+          [pt(a, g2), pt(b, g2)]
+        );
+      }
+
+      results.push(item);
+    }
+  }
+
+  return results;
 }
 
 // 計算整個圖面所有幾何物件（節點 + 牆厚外框 + 檢核線）的世界座標邊界盒

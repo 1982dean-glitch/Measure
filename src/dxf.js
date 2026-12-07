@@ -7,6 +7,7 @@ import {
   getSegmentEndpoints,
   evaluateCheckLine,
   computeWallGeometries,
+  computeOpeningGeometries,
   computeProjectBounds
 } from './geometry.js';
 
@@ -114,6 +115,7 @@ export function generateDxf(project) {
   const layers = [
     { name: 'A-WALL-MEAS', color: 7, ltype: 'CONTINUOUS' },
     { name: 'A-WALL', color: 1, ltype: 'CONTINUOUS' },
+    { name: 'A-DOOR-WIN', color: 3, ltype: 'CONTINUOUS' },
     { name: 'A-DIM', color: 2, ltype: 'CONTINUOUS' },
     { name: 'A-CHECK', color: 4, ltype: 'DASHED' },
     { name: 'A-NOTE', color: 8, ltype: 'CONTINUOUS' }
@@ -185,6 +187,51 @@ export function generateDxf(project) {
     emitWallLine(wg.negStart, wg.negEnd);
     if (wg.capStart) emitWallLine(wg.posStart, wg.negStart);
     if (wg.capEnd) emitWallLine(wg.posEnd, wg.negEnd);
+  }
+
+  // 1c. 門窗開口 2D 符號圖層（A-DOOR-WIN：單開門含 ARC 弧線 / 拉門 / 窗戶）
+  const openingGeoms = computeOpeningGeometries(project, nodeMap);
+  for (const og of openingGeoms) {
+    for (const [a, b] of og.lines) {
+      out += pair(0, 'LINE');
+      out += pair(8, 'A-DOOR-WIN');
+      out += pair(10, fmtCoord(a.x));
+      out += pair(20, fmtCoord(a.y));
+      out += pair(30, '0.000000');
+      out += pair(11, fmtCoord(b.x));
+      out += pair(21, fmtCoord(b.y));
+      out += pair(31, '0.000000');
+    }
+
+    if (og.arc) {
+      out += pair(0, 'ARC');
+      out += pair(8, 'A-DOOR-WIN');
+      out += pair(10, fmtCoord(og.arc.cx));
+      out += pair(20, fmtCoord(og.arc.cy));
+      out += pair(30, '0.000000');
+      out += pair(40, fmtCoord(og.arc.radius));
+      out += pair(50, fmtCoord(og.arc.startDeg));
+      out += pair(51, fmtCoord(og.arc.endDeg));
+    }
+
+    const prefix = og.kind === 'door' ? 'D' : og.kind === 'sliding_door' ? 'SD' : 'W';
+    const extraParts = [`${prefix} ${formatCm(og.opening.widthCm)}`];
+    if (Number.isFinite(og.opening.heightCm)) extraParts.push(`H:${formatCm(og.opening.heightCm)}`);
+    if (og.kind === 'window' && Number.isFinite(og.opening.sillHeightCm)) extraParts.push(`S:${formatCm(og.opening.sillHeightCm)}`);
+    const placement = computeTextPlacement(og.mid1, og.mid2, -textOffset * 0.75);
+    out += pair(0, 'TEXT');
+    out += pair(8, 'A-DOOR-WIN');
+    out += pair(10, fmtCoord(placement.x));
+    out += pair(20, fmtCoord(placement.y));
+    out += pair(30, '0.000000');
+    out += pair(40, fmtCoord(textHeight * 0.8));
+    out += pair(1, extraParts.join(' '));
+    out += pair(50, fmtCoord(placement.deg));
+    out += pair(72, 1);
+    out += pair(73, 2);
+    out += pair(11, fmtCoord(placement.x));
+    out += pair(21, fmtCoord(placement.y));
+    out += pair(31, '0.000000');
   }
 
   // 2. 空間十字線／對角檢核線（A-CHECK，虛線 + 實測/圖面/誤差標示）

@@ -17,6 +17,7 @@ import {
   snapCheckEndpoint,
   getWallOffsetRange,
   computeWallGeometries,
+  computeOpeningGeometries,
   computeProjectBounds,
   chooseGridStepCm
 } from './geometry.js';
@@ -557,6 +558,24 @@ export class MeasureCanvas {
       this.drawWallSegment(ctx, seg, ep.p1, ep.p2, isSelected);
     }
 
+    // 4c. 繪製門窗開口簡潔 2D 示意（單開門 / 拉門 / 窗戶）
+    const openingGeoms = computeOpeningGeometries(project, nodeMap);
+    for (const og of openingGeoms) {
+      this.drawOpeningSymbol(ctx, og);
+    }
+
+    // 4d. 若目前有選取牆線，於兩端顯示「起 / 終」徽章方便辨識門窗起算端點
+    if (this.store.selectedSegmentId) {
+      const selSeg = project.segments.find((s) => s.id === this.store.selectedSegmentId);
+      if (selSeg) {
+        const ep = getSegmentEndpoints(selSeg, nodeMap);
+        if (ep) {
+          this.drawEndpointBadge(ctx, worldToScreen(ep.p1, this.view), '起', '#38bdf8');
+          this.drawEndpointBadge(ctx, worldToScreen(ep.p2, this.view), '終', '#fbbf24');
+        }
+      }
+    }
+
     // 5. 繪製空間十字線 / 對角檢核線
     if (this.showCheckLines) {
       for (const cl of project.checkLines || []) {
@@ -732,6 +751,80 @@ export class MeasureCanvas {
         fg: strokeColor
       });
     }
+    ctx.restore();
+  }
+
+  drawOpeningSymbol(ctx, og) {
+    const color = og.kind === 'door' ? '#fbbf24' : og.kind === 'sliding_door' ? '#2dd4bf' : '#34d399';
+
+    ctx.save();
+    // 繪製開口內淡色底遮罩，讓開口在牆線上更清晰
+    const poly = [og.pos1, og.pos2, og.neg2, og.neg1].map((p) => worldToScreen(p, this.view));
+    ctx.beginPath();
+    ctx.moveTo(poly[0].x, poly[0].y);
+    ctx.lineTo(poly[1].x, poly[1].y);
+    ctx.lineTo(poly[2].x, poly[2].y);
+    ctx.lineTo(poly[3].x, poly[3].y);
+    ctx.closePath();
+    ctx.fillStyle = '#0d131a';
+    ctx.fill();
+
+    // 繪製門框／門扇／窗玻璃線段
+    ctx.beginPath();
+    for (const [a, b] of og.lines) {
+      const sa = worldToScreen(a, this.view);
+      const sb = worldToScreen(b, this.view);
+      ctx.moveTo(sa.x, sa.y);
+      ctx.lineTo(sb.x, sb.y);
+    }
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = color;
+    ctx.stroke();
+
+    // 若為單開門，繪製 90° 開門弧線
+    if (og.arc) {
+      const c = worldToScreen({ x: og.arc.cx, y: og.arc.cy }, this.view);
+      const rPx = og.arc.radius * this.view.scale;
+      if (rPx >= 4) {
+        ctx.beginPath();
+        ctx.setLineDash([4, 4]);
+        ctx.arc(c.x, c.y, rPx, -degToRad(og.arc.startDeg), -degToRad(og.arc.endDeg), true);
+        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.72)';
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+
+    // 開口螢幕寬度足夠時顯示簡潔標籤（如 門 90 / 拉門 160 / 窗 180）
+    const s1 = worldToScreen(og.mid1, this.view);
+    const s2 = worldToScreen(og.mid2, this.view);
+    const screenW = Math.hypot(s2.x - s1.x, s2.y - s1.y);
+    if (screenW >= 34) {
+      const prefix = og.kind === 'door' ? '門' : og.kind === 'sliding_door' ? '拉門' : '窗';
+      const wStr = Number.isInteger(og.opening.widthCm) ? String(og.opening.widthCm) : formatCm(og.opening.widthCm);
+      this.drawAlignedPillLabel(ctx, s1, s2, `${prefix} ${wStr}`, {
+        offsetPx: -14,
+        bg: 'rgba(13, 19, 26, 0.92)',
+        border: color,
+        fg: color
+      });
+    }
+    ctx.restore();
+  }
+
+  drawEndpointBadge(ctx, sp, text, color) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(sp.x, sp.y - 18, 10, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.fillStyle = '#0d131a';
+    ctx.font = '700 11px -apple-system, BlinkMacSystemFont, "Noto Sans TC", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, sp.x, sp.y - 17.5);
     ctx.restore();
   }
 

@@ -127,6 +127,15 @@
             <input id="segWallCustomInput" class="wall-custom-input" type="number" inputmode="decimal" step="0.5" min="0" max="200" placeholder="自訂" />
           </div>
         </div>
+
+        <!-- 方式 A：此牆門窗開口入口（極簡不增新模式） -->
+        <div class="wall-inline-block">
+          <div class="wall-inline-head">
+            <span class="option-label">此牆門窗（單開門／拉門／窗戶）</span>
+            <button id="btnAddOpening" class="add-opening-btn" type="button">＋ 新增門窗</button>
+          </div>
+          <div id="segOpeningsList" class="opening-chips-list"></div>
+        </div>
       </div>
 
       <!-- 檢核線模式時才顯示：即時圖面距離與誤差預覽 -->
@@ -198,6 +207,91 @@
         <button class="key-btn" type="button" data-key="0">0</button>
         <button class="key-btn" type="button" data-key=".">.</button>
         <button id="btnKeypadConfirm" class="key-btn confirm-key span-2" type="button">確認套用</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 方式 A：新增 / 編輯門窗開口彈窗（單開門 / 拉門 / 窗戶） -->
+  <div id="openingModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="sheet-card">
+      <div class="sheet-header">
+        <div>
+          <h2 id="openingModalTitle" class="sheet-title">新增門窗</h2>
+          <p id="openingModalSub" class="sheet-subtitle">本牆總長 0.0 cm（畫布已標示 起／終）</p>
+        </div>
+        <button id="btnCloseOpeningModal" class="text-btn" type="button">取消</button>
+      </div>
+
+      <div class="option-box">
+        <span class="option-label">類型</span>
+        <div class="segmented-control three-col" id="openingKindGroup">
+          <button class="seg-btn active" type="button" data-kind="door">單開門</button>
+          <button class="seg-btn" type="button" data-kind="sliding_door">拉門</button>
+          <button class="seg-btn" type="button" data-kind="window">窗戶</button>
+        </div>
+      </div>
+
+      <div class="option-box">
+        <div class="wall-inline-head">
+          <span class="option-label">位置與寬度 (cm)</span>
+          <div class="wall-side-mini" id="openingAnchorGroup">
+            <button class="side-chip active" type="button" data-anchor="start">從起算</button>
+            <button class="side-chip" type="button" data-anchor="end">從終算</button>
+            <button id="btnCenterOpening" class="side-chip" type="button">置中</button>
+          </div>
+        </div>
+
+        <div class="two-col-inputs">
+          <label class="field-label">
+            <span id="openingOffsetLabel">距「起」牆角 (cm)</span>
+            <input id="openingOffsetInput" class="text-input" type="number" inputmode="decimal" step="0.5" min="0" placeholder="0.0" />
+          </label>
+          <label class="field-label">
+            <span>開口寬度 (cm)</span>
+            <input id="openingWidthInput" class="text-input" type="number" inputmode="decimal" step="0.5" min="10" placeholder="90.0" />
+          </label>
+        </div>
+
+        <div class="wall-chips-row" id="openingWidthPresets"></div>
+      </div>
+
+      <!-- 單開門專屬：開門方向與絞鏈側 -->
+      <div id="openingDoorOptions" class="option-box">
+        <div class="two-col-inputs">
+          <div>
+            <span class="option-label">開門方向</span>
+            <div class="segmented-control" id="openingSwingGroup" style="margin-top: 5px;">
+              <button class="seg-btn active" type="button" data-swing="left">左側開</button>
+              <button class="seg-btn" type="button" data-swing="right">右側開</button>
+            </div>
+          </div>
+          <div>
+            <span class="option-label">絞鏈位置</span>
+            <div class="segmented-control" id="openingHingeGroup" style="margin-top: 5px;">
+              <button class="seg-btn active" type="button" data-hinge="start">靠起點</button>
+              <button class="seg-btn" type="button" data-hinge="end">靠終點</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 選填高度／窗台高 -->
+      <div class="option-box">
+        <div class="two-col-inputs">
+          <label class="field-label">
+            <span>高度 (cm，選填)</span>
+            <input id="openingHeightInput" class="text-input" type="number" inputmode="decimal" step="1" min="0" placeholder="例 210" />
+          </label>
+          <label id="openingSillField" class="field-label hidden">
+            <span>窗台高 (cm，選填)</span>
+            <input id="openingSillInput" class="text-input" type="number" inputmode="decimal" step="1" min="0" placeholder="例 90" />
+          </label>
+        </div>
+      </div>
+
+      <div class="wall-modal-actions">
+        <button id="btnSaveOpening" class="primary-full-btn" type="button">儲存門窗</button>
+        <button id="btnDeleteOpening" class="secondary-full-btn danger-text hidden" type="button">刪除此門窗</button>
       </div>
     </div>
   </div>

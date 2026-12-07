@@ -521,6 +521,70 @@ input {
   cursor: pointer;
 }
 
+.secondary-full-btn.danger-text {
+  color: var(--danger);
+  border-color: rgba(248, 113, 113, 0.45);
+  background: rgba(248, 113, 113, 0.1);
+}
+
+/* 門窗開口控制樣式 */
+.add-opening-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ok);
+  background: rgba(52, 211, 153, 0.16);
+  color: var(--ok);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.opening-chips-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.opening-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.opening-chip.kind-door { border-color: rgba(251, 191, 36, 0.55); color: #fde68a; }
+.opening-chip.kind-sliding_door { border-color: rgba(45, 212, 191, 0.55); color: #99f6e4; }
+.opening-chip.kind-window { border-color: rgba(52, 211, 153, 0.55); color: #a7f3d0; }
+
+.opening-empty-hint {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.two-col-inputs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.field-label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
 .seg-btn {
   height: 36px;
   border-radius: 9px;

@@ -101,7 +101,16 @@ export function createSampleProject() {
         layer: 'A-WALL-MEAS',
         note: '落地窗側牆',
         wall: { thicknessCm: 15.0, offsetSide: 'right' },
-        openings: []
+        openings: [
+          {
+            id: 'op-sample-win',
+            kind: 'window',
+            offsetFromStartCm: 50.0,
+            widthCm: 180.0,
+            heightCm: 140.0,
+            sillHeightCm: 80.0
+          }
+        ]
       },
       {
         id: 's3',
@@ -134,7 +143,17 @@ export function createSampleProject() {
         layer: 'A-WALL-MEAS',
         note: '玄關側牆',
         wall: { thicknessCm: 15.0, offsetSide: 'right' },
-        openings: []
+        openings: [
+          {
+            id: 'op-sample-door',
+            kind: 'door',
+            offsetFromStartCm: 210.0,
+            widthCm: 90.0,
+            heightCm: 210.0,
+            swingSide: 'left',
+            hingeSide: 'end'
+          }
+        ]
       }
     ],
     checkLines: [
@@ -437,6 +456,81 @@ export class MeasureStore {
     this.saveToStorage();
     this.notify();
     return result;
+  }
+
+  // 在既有牆線段新增門窗開口（支援單開門 / 拉門 / 窗戶）
+  addOpening(segmentId, { kind, offsetFromStartCm, widthCm, heightCm = null, sillHeightCm = null, swingSide = 'left', hingeSide = 'start' }) {
+    this.pushHistory();
+    const p = this.project;
+    const seg = p.segments.find((s) => s.id === segmentId);
+    if (!seg) return null;
+    if (!Array.isArray(seg.openings)) seg.openings = [];
+
+    const op = {
+      id: makeId('op'),
+      kind: kind || 'door',
+      offsetFromStartCm: Math.max(0, round1(offsetFromStartCm)),
+      widthCm: Math.max(10, round1(widthCm))
+    };
+    if (Number.isFinite(heightCm) && heightCm > 0) op.heightCm = round1(heightCm);
+    if (op.kind === 'window' && Number.isFinite(sillHeightCm) && sillHeightCm >= 0) {
+      op.sillHeightCm = round1(sillHeightCm);
+    }
+    if (op.kind === 'door') {
+      op.swingSide = swingSide === 'right' ? 'right' : 'left';
+      op.hingeSide = hingeSide === 'end' ? 'end' : 'start';
+    }
+
+    seg.openings.push(op);
+    this.saveToStorage();
+    this.notify();
+    return op;
+  }
+
+  updateOpening(segmentId, openingId, patch) {
+    this.pushHistory();
+    const p = this.project;
+    const seg = p.segments.find((s) => s.id === segmentId);
+    if (!seg || !Array.isArray(seg.openings)) return false;
+    const op = seg.openings.find((o) => o.id === openingId);
+    if (!op) return false;
+
+    if (patch.kind) op.kind = patch.kind;
+    if (Number.isFinite(patch.offsetFromStartCm)) op.offsetFromStartCm = Math.max(0, round1(patch.offsetFromStartCm));
+    if (Number.isFinite(patch.widthCm)) op.widthCm = Math.max(10, round1(patch.widthCm));
+
+    if (Number.isFinite(patch.heightCm) && patch.heightCm > 0) op.heightCm = round1(patch.heightCm);
+    else if (patch.heightCm === null) delete op.heightCm;
+
+    if (op.kind === 'window') {
+      if (Number.isFinite(patch.sillHeightCm) && patch.sillHeightCm >= 0) op.sillHeightCm = round1(patch.sillHeightCm);
+      else if (patch.sillHeightCm === null) delete op.sillHeightCm;
+      delete op.swingSide;
+      delete op.hingeSide;
+    } else if (op.kind === 'door') {
+      op.swingSide = patch.swingSide === 'right' ? 'right' : 'left';
+      op.hingeSide = patch.hingeSide === 'end' ? 'end' : 'start';
+      delete op.sillHeightCm;
+    } else {
+      delete op.swingSide;
+      delete op.hingeSide;
+      delete op.sillHeightCm;
+    }
+
+    this.saveToStorage();
+    this.notify();
+    return true;
+  }
+
+  deleteOpening(segmentId, openingId) {
+    this.pushHistory();
+    const p = this.project;
+    const seg = p.segments.find((s) => s.id === segmentId);
+    if (!seg || !Array.isArray(seg.openings)) return false;
+    seg.openings = seg.openings.filter((o) => o.id !== openingId);
+    this.saveToStorage();
+    this.notify();
+    return true;
   }
 
   deleteSegment(segmentId) {
