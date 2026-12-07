@@ -557,6 +557,28 @@ input {
   color: var(--accent);
 }
 
+.cross-wall-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cross-wall-toggle.active {
+  border-color: var(--ok);
+  background: rgba(52, 211, 153, 0.16);
+  color: #a7f3d0;
+}
+
 .opening-chips-list {
   display: flex;
   flex-wrap: wrap;

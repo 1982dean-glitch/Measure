@@ -143,8 +143,9 @@ export function generateDxf(project) {
   out += pair(0, 'SECTION');
   out += pair(2, 'ENTITIES');
 
-  // 1. 丈量牆線段（A-WALL-MEAS）與單段尺寸文字（A-DIM）
+  // 1. 丈量牆線段（A-WALL-MEAS）與單段尺寸文字（A-DIM），略過跨牆輔助橋接段
   for (const seg of project.segments) {
+    if (seg.isBridge) continue;
     const ep = getSegmentEndpoints(seg, nodeMap);
     if (!ep) continue;
 

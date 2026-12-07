@@ -423,8 +423,8 @@ export class MeasureStore {
     this.notify();
   }
 
-  // 新增一條由尺寸驅動的牆線段
-  addSegment({ startNodeId, startPoint, angleDeg, lengthCm, snapEndNodeId = null, note = '' }) {
+  // 新增一條由尺寸驅動的牆線段（支援 crossWallShiftCm 從對側牆面起算，保留無形拓撲橋接）
+  addSegment({ startNodeId, startPoint, angleDeg, lengthCm, snapEndNodeId = null, crossWallShiftCm = 0, note = '' }) {
     this.pushHistory();
     const p = this.project;
     const nodeMap = getNodeMap(p);
@@ -436,6 +436,30 @@ export class MeasureStore {
     }
 
     const rad = degToRad(angleDeg);
+
+    // 若使用者選擇「從對側牆面起算」，先跨越主牆厚度建立無形拓撲橋接段至對側表面
+    if (crossWallShiftCm > 0.1) {
+      const faceNode = {
+        id: makeId('n'),
+        x: sNode.x + Math.cos(rad) * crossWallShiftCm,
+        y: sNode.y + Math.sin(rad) * crossWallShiftCm
+      };
+      p.nodes.push(faceNode);
+      p.segments.push({
+        id: makeId('s'),
+        startNodeId: sNode.id,
+        endNodeId: faceNode.id,
+        length: round1(crossWallShiftCm),
+        angleDeg: radToDeg(rad),
+        layer: 'A-WALL-MEAS',
+        isBridge: true,
+        note: '跨牆連結',
+        wall: null,
+        openings: []
+      });
+      sNode = faceNode;
+    }
+
     const calcEndX = sNode.x + Math.cos(rad) * lengthCm;
     const calcEndY = sNode.y + Math.sin(rad) * lengthCm;
 
@@ -609,6 +633,16 @@ export class MeasureStore {
     this.pushHistory();
     const p = this.project;
     p.segments = p.segments.filter((s) => s.id !== segmentId);
+
+    // 若某跨牆輔助橋接段終點已無任何實體牆連接，一併清理
+    const realUsedNodes = new Set();
+    for (const s of p.segments) {
+      if (s.isBridge) continue;
+      realUsedNodes.add(s.startNodeId);
+      realUsedNodes.add(s.endNodeId);
+    }
+    p.segments = p.segments.filter((s) => !s.isBridge || realUsedNodes.has(s.endNodeId));
+
     this.cleanupOrphanNodes();
     // 解除綁定該線段的檢核線與外露梁錨點（保留其最後座標改為 free）
     const detachSeg = (anchor) => {

@@ -129,6 +129,11 @@
             "default": "",
             "description": "現場備註"
           },
+          "isBridge": {
+            "type": "boolean",
+            "default": false,
+            "description": "是否為跨牆厚度連結輔助段（僅供拓撲平移連動，不輸出至 CAD）"
+          },
           "wall": {
             "type": ["object", "null"],
             "default": null,

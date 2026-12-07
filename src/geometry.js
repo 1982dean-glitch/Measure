@@ -127,13 +127,14 @@ export function findNearestNode(worldPt, project, view, thresholdPx = 28, exclud
   return best ? { node: best, dist: bestDist } : null;
 }
 
-// 尋找螢幕半徑內最近的線段及投影點
+// 尋找螢幕半徑內最近的線段及投影點（略過跨牆輔助橋接段）
 export function findNearestSegment(worldPt, project, view, thresholdPx = 22) {
   const maxWorldDist = thresholdPx / view.scale;
   const nodeMap = getNodeMap(project);
   let best = null;
   let bestDist = maxWorldDist;
   for (const seg of project.segments) {
+    if (seg.isBridge) continue;
     const ep = getSegmentEndpoints(seg, nodeMap);
     if (!ep) continue;
     const proj = projectPointToSegment(worldPt, ep.p1, ep.p2);
@@ -284,6 +285,58 @@ export function snapCheckEndpoint(worldPt, project, view, startAnchorWorld = nul
     snapKind: 'free',
     label: '自由點'
   };
+}
+
+/**
+ * 偵測從既有節點沿 angleDeg 畫新牆時，是否穿過相接主牆的牆厚（用於從牆的另一面起算淨長）
+ * 回傳 null 或 { hostSegmentId, hostThicknessCm, wallThicknessOnSide, shiftAlongRay }
+ */
+export function detectWallCrossing(project, startNodeId, angleDeg) {
+  if (!startNodeId || !project || !Array.isArray(project.segments)) return null;
+  const nodeMap = getNodeMap(project);
+  const startNode = nodeMap.get(startNodeId);
+  if (!startNode) return null;
+
+  const rad = degToRad(angleDeg);
+  const uxNew = Math.cos(rad);
+  const uyNew = Math.sin(rad);
+
+  let best = null;
+  for (const seg of project.segments) {
+    if (seg.isBridge) continue;
+    if (seg.startNodeId !== startNodeId && seg.endNodeId !== startNodeId) continue;
+    const range = getWallOffsetRange(seg.wall);
+    if (!range) continue;
+
+    const ep = getSegmentEndpoints(seg, nodeMap);
+    if (!ep) continue;
+    const len = distance(ep.p1, ep.p2);
+    if (len < 1e-6) continue;
+
+    const uxHost = (ep.p2.x - ep.p1.x) / len;
+    const uyHost = (ep.p2.y - ep.p1.y) / len;
+    const nxHost = -uyHost;
+    const nyHost = uxHost;
+
+    const dotN = uxNew * nxHost + uyNew * nyHost;
+    if (Math.abs(dotN) <= 0.15) continue;
+
+    const wallThicknessOnSide = dotN > 0 ? range.dPos : -range.dNeg;
+    if (wallThicknessOnSide <= 0.1) continue;
+
+    const shiftAlongRay = Math.min(wallThicknessOnSide * 3.0, wallThicknessOnSide / Math.abs(dotN));
+    if (!best || wallThicknessOnSide > best.wallThicknessOnSide || (wallThicknessOnSide === best.wallThicknessOnSide && Math.abs(dotN) > best.absDotN)) {
+      best = {
+        hostSegmentId: seg.id,
+        hostThicknessCm: seg.wall.thicknessCm,
+        wallThicknessOnSide: round1(wallThicknessOnSide),
+        shiftAlongRay,
+        absDotN: Math.abs(dotN)
+      };
+    }
+  }
+
+  return best;
 }
 
 /**

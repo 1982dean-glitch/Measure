@@ -17,6 +17,7 @@ import {
   findNearestCeilingZone,
   evaluateCheckLine,
   snapCheckEndpoint,
+  detectWallCrossing,
   getWallOffsetRange,
   computeWallGeometries,
   computeOpeningGeometries,
@@ -837,6 +838,22 @@ export class MeasureCanvas {
   drawWallSegment(ctx, seg, p1, p2, isSelected) {
     const s1 = worldToScreen(p1, this.view);
     const s2 = worldToScreen(p2, this.view);
+
+    // 跨牆輔助橋接段僅繪製極淡細虛線（不畫尺寸標籤與亮藍線，保持圖面清爽）
+    if (seg.isBridge) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.setLineDash([3, 3]);
+      ctx.moveTo(s1.x, s1.y);
+      ctx.lineTo(s2.x, s2.y);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+      return;
+    }
+
     const screenLen = Math.hypot(s2.x - s1.x, s2.y - s1.y);
 
     ctx.save();
@@ -1021,25 +1038,41 @@ export class MeasureCanvas {
   }
 
   drawWallPreview(ctx, state) {
-    const s1 = worldToScreen(state.startWorld, this.view);
+    let previewStart = state.startWorld;
+    let crossInfo = null;
+    if (state.startNodeId && !state.snapEndNode) {
+      crossInfo = detectWallCrossing(this.store.project, state.startNodeId, state.snappedAngleDeg);
+      if (crossInfo && state.previewLengthCm > crossInfo.shiftAlongRay) {
+        const rad = degToRad(state.snappedAngleDeg);
+        previewStart = {
+          x: state.startWorld.x + Math.cos(rad) * crossInfo.shiftAlongRay,
+          y: state.startWorld.y + Math.sin(rad) * crossInfo.shiftAlongRay
+        };
+      } else {
+        crossInfo = null;
+      }
+    }
+
+    const s1 = worldToScreen(previewStart, this.view);
     const s2 = worldToScreen(state.previewEndWorld, this.view);
+    const previewNetLen = distance(previewStart, state.previewEndWorld);
 
     ctx.save();
 
     // 若已設定全域預設牆厚，預覽時即顯示半透明牆厚帶，方便直覺辨識偏移方向
     const dw = this.store.project.settings.defaultWall;
     const range = getWallOffsetRange(dw);
-    if (range && state.previewLengthCm > 0.5) {
-      const dx = state.previewEndWorld.x - state.startWorld.x;
-      const dy = state.previewEndWorld.y - state.startWorld.y;
+    if (range && previewNetLen > 0.5) {
+      const dx = state.previewEndWorld.x - previewStart.x;
+      const dy = state.previewEndWorld.y - previewStart.y;
       const len = Math.hypot(dx, dy) || 1;
       const nx = -dy / len;
       const ny = dx / len;
       const poly = [
-        { x: state.startWorld.x + nx * range.dPos, y: state.startWorld.y + ny * range.dPos },
+        { x: previewStart.x + nx * range.dPos, y: previewStart.y + ny * range.dPos },
         { x: state.previewEndWorld.x + nx * range.dPos, y: state.previewEndWorld.y + ny * range.dPos },
         { x: state.previewEndWorld.x + nx * range.dNeg, y: state.previewEndWorld.y + ny * range.dNeg },
-        { x: state.startWorld.x + nx * range.dNeg, y: state.startWorld.y + ny * range.dNeg }
+        { x: previewStart.x + nx * range.dNeg, y: previewStart.y + ny * range.dNeg }
       ].map((p) => worldToScreen(p, this.view));
 
       ctx.beginPath();
@@ -1069,8 +1102,12 @@ export class MeasureCanvas {
     ctx.stroke();
 
     const degText = `${Math.round(state.snappedAngleDeg)}°`;
-    const snapText = state.snapEndNode ? ' · 吸附閉合' : '';
-    const info = `${degText} · 約 ${formatCm(state.previewLengthCm)} cm${snapText}`;
+    const snapText = state.snapEndNode
+      ? ' · 吸附閉合'
+      : crossInfo
+        ? ` · 對側起算(跨${formatCm(crossInfo.wallThicknessOnSide)})`
+        : '';
+    const info = `${degText} · 約 ${formatCm(previewNetLen)} cm${snapText}`;
     this.drawFloatingTag(ctx, s2.x, s2.y - 24, info, state.snapEndNode ? '#34d399' : '#fbbf24');
     ctx.restore();
   }

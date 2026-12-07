@@ -9,7 +9,8 @@ import {
   evaluateCheckLine,
   syncCheckLines,
   syncBeams,
-  getSlabHeightCm
+  getSlabHeightCm,
+  detectWallCrossing
 } from './geometry.js';
 import { MeasureStore } from './state.js';
 import { MeasureCanvas } from './canvas.js';
@@ -99,6 +100,11 @@ class MeasureApp {
       branchAnchorLabel: document.getElementById('branchAnchorLabel'),
       branchAnchorGroup: document.getElementById('branchAnchorGroup'),
       btnBranchMid: document.getElementById('btnBranchMid'),
+      crossWallBox: document.getElementById('crossWallBox'),
+      btnToggleCrossWall: document.getElementById('btnToggleCrossWall'),
+      crossWallBadgeIcon: document.getElementById('crossWallBadgeIcon'),
+      crossWallLabel: document.getElementById('crossWallLabel'),
+      crossWallHint: document.getElementById('crossWallHint'),
 
       // 方式 A：門窗彈窗
       openingModal: document.getElementById('openingModal'),
@@ -484,6 +490,12 @@ class MeasureApp {
       this.renderKeypadValue();
     });
 
+    this.el.btnToggleCrossWall.addEventListener('click', () => {
+      if (!this.keypadCtx || this.keypadCtx.kind !== 'new-seg' || !this.keypadCtx.crossInfo) return;
+      this.keypadCtx.useCrossWall = !this.keypadCtx.useCrossWall;
+      this.renderCrossWallUi();
+    });
+
     this.el.btnAddOpening.addEventListener('click', () => {
       if (!this.keypadCtx || this.keypadCtx.kind !== 'edit-seg') return;
       const segId = this.keypadCtx.segmentId;
@@ -822,22 +834,59 @@ class MeasureApp {
   // ==================== 鍵盤與尺寸輸入邏輯 ====================
 
   openKeypadForNewSegment(draft) {
-    this.keypadCtx = { kind: 'new-seg', draft };
+    const crossInfo = !draft.snapEndNodeId
+      ? detectWallCrossing(this.store.project, draft.startNodeId, draft.angleDeg)
+      : null;
+
+    this.keypadCtx = {
+      kind: 'new-seg',
+      draft,
+      crossInfo,
+      useCrossWall: Boolean(crossInfo)
+    };
     this.keypadBuffer = '';
     this.keypadFreshReplace = false;
 
     this.el.keypadTitle.textContent = '輸入線段長度';
-    const snapHint = draft.snapEndNodeId ? ' · 預備閉合既有端點' : '';
-    this.el.keypadSubtitle.textContent = `角度 ${Math.round(draft.angleDeg)}° · 手繪約 ${formatCm(draft.approxLengthCm)} cm${snapHint}`;
     this.hideKeypadMetaBoxes();
     this.el.noteRow.classList.add('hidden');
     this.el.btnKeypadDelete.classList.add('hidden');
     this.el.btnKeypadZeroPad.classList.remove('hidden');
 
+    this.renderCrossWallUi();
     this.renderKeypadValue();
     this.el.keypadModal.classList.remove('hidden');
     if (this.pushBackGuard) this.pushBackGuard();
     this.prepareVoiceOnOpen(true);
+  }
+
+  renderCrossWallUi() {
+    if (!this.keypadCtx || this.keypadCtx.kind !== 'new-seg') return;
+    const { draft, crossInfo, useCrossWall } = this.keypadCtx;
+    const snapHint = draft.snapEndNodeId ? ' · 預備閉合既有端點' : '';
+
+    if (!crossInfo) {
+      this.el.crossWallBox.classList.add('hidden');
+      this.el.keypadSubtitle.textContent = `角度 ${Math.round(draft.angleDeg)}° · 手繪約 ${formatCm(draft.approxLengthCm)} cm${snapHint}`;
+      return;
+    }
+
+    this.el.crossWallBox.classList.remove('hidden');
+    this.el.btnToggleCrossWall.classList.toggle('active', useCrossWall);
+    this.el.crossWallBadgeIcon.textContent = useCrossWall ? '✓' : '○';
+
+    const shiftCm = crossInfo.shiftAlongRay;
+    const wallCm = crossInfo.wallThicknessOnSide;
+    if (useCrossWall) {
+      this.el.crossWallLabel.textContent = `從對側牆面起算（自動跨過 ${formatCm(wallCm)} cm 牆厚）`;
+      this.el.crossWallHint.textContent = '已扣除主牆厚，輸入左側/對側房間實測淨長即可（亮藍線不穿牆）。';
+      const netApprox = Math.max(0, draft.approxLengthCm - shiftCm);
+      this.el.keypadSubtitle.textContent = `角度 ${Math.round(draft.angleDeg)}° · 對側淨長手繪約 ${formatCm(netApprox)} cm`;
+    } else {
+      this.el.crossWallLabel.textContent = `改為從原基準線起算（點擊切回跨過 ${formatCm(wallCm)} cm）`;
+      this.el.crossWallHint.textContent = '從主牆基準線直接起算（包含主牆厚度在內）。';
+      this.el.keypadSubtitle.textContent = `角度 ${Math.round(draft.angleDeg)}° · 手繪約 ${formatCm(draft.approxLengthCm)} cm`;
+    }
   }
 
   openKeypadForEditSegment(seg) {
@@ -1073,6 +1122,7 @@ class MeasureApp {
     this.el.beamMetaBox.classList.add('hidden');
     this.el.ceilingZoneMetaBox.classList.add('hidden');
     this.el.branchMetaBox.classList.add('hidden');
+    this.el.crossWallBox.classList.add('hidden');
   }
 
   openKeypadForBranchSegment(seg) {
@@ -1796,12 +1846,15 @@ class MeasureApp {
     this.closeKeypad();
 
     if (ctx.kind === 'new-seg') {
+      const crossWallShiftCm =
+        ctx.crossInfo && ctx.useCrossWall ? ctx.crossInfo.shiftAlongRay : 0;
       const res = this.store.addSegment({
         startNodeId: ctx.draft.startNodeId,
         startPoint: ctx.draft.startPoint,
         angleDeg: ctx.draft.angleDeg,
         lengthCm: rounded,
-        snapEndNodeId: ctx.draft.snapEndNodeId
+        snapEndNodeId: ctx.draft.snapEndNodeId,
+        crossWallShiftCm
       });
 
       if (res.closureGapCm !== null) {
@@ -1810,6 +1863,8 @@ class MeasureApp {
         } else {
           this.showToast(`提醒：依實測值距離目標端點尚差 ${formatCm(res.closureGapCm)} cm（已保留原始尺寸）`);
         }
+      } else if (crossWallShiftCm > 0.1) {
+        this.showToast(`已從對側牆面起算建立 ${formatCm(rounded)} cm（已自動跨過牆厚）`);
       } else {
         this.showToast(`已建立 ${formatCm(rounded)} cm，可直接畫下一條連接線`);
       }

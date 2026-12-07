@@ -160,6 +160,15 @@
         <p class="option-hint">確認後將此位置設為新起點，在畫布拖曳即可拉出 T 字隔間牆。</p>
       </div>
 
+      <!-- 穿過主牆厚度（從牆的另一面起算）時自動顯示 -->
+      <div id="crossWallBox" class="check-meta-box hidden">
+        <button id="btnToggleCrossWall" class="cross-wall-toggle active" type="button">
+          <span id="crossWallBadgeIcon">✓</span>
+          <span id="crossWallLabel">從對側牆面起算（自動跨過 12.0 cm 牆厚）</span>
+        </button>
+        <p id="crossWallHint" class="option-hint">偵測到此牆向主牆另一側長出，已自動扣除主牆厚以保留淨長。</p>
+      </div>
+
       <!-- 檢核線模式時才顯示：即時圖面距離與誤差預覽 -->
       <div id="checkMetaBox" class="check-meta-box hidden">
         <div class="check-meta-row">
