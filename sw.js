@@ -1,5 +1,5 @@
 // Measure PWA 離線快取 Service Worker（Network-First + 離線自動回退快取）
-const CACHE_NAME = 'measure-pwa-v0.1.13';
+const CACHE_NAME = 'measure-pwa-v0.1.14';
 const ASSETS = [
   './',
   './index.html',
@@ -19,7 +19,16 @@ const ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS))
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.all(
+        ASSETS.map((url) =>
+          fetch(new Request(url, { cache: 'reload' })).then((res) => {
+            if (res && res.ok) return cache.put(url, res);
+            return null;
+          })
+        )
+      )
+    )
   );
   self.skipWaiting();
 });
@@ -42,9 +51,9 @@ self.addEventListener('fetch', (event) => {
   const reqUrl = new URL(event.request.url);
   if (reqUrl.origin !== self.location.origin) return;
 
-  // 有網路時優先抓最新版並更新快取；工地無網路時立即由快取載入
+  // 有網路時略過瀏覽器 10 分鐘 HTTP 快取，優先抓最新版並更新離線快取
   event.respondWith(
-    fetch(event.request)
+    fetch(event.request, { cache: 'no-cache' })
       .then((response) => {
         if (response && response.status === 200 && response.type === 'basic') {
           const copy = response.clone();
