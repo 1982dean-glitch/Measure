@@ -134,6 +134,16 @@
             "default": false,
             "description": "是否為跨牆厚度連結輔助段（僅供拓撲平移連動，不輸出至 CAD）"
           },
+          "isLowWall": {
+            "type": "boolean",
+            "default": false,
+            "description": "是否為未頂天立地之矮牆（如吧台、玄關半牆）"
+          },
+          "wallHeightCm": {
+            "type": ["number", "null"],
+            "default": null,
+            "description": "矮牆高度（cm）；全高牆為 null"
+          },
           "wall": {
             "type": ["object", "null"],
             "default": null,

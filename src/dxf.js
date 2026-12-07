@@ -20,6 +20,10 @@ function fmtCoord(n) {
   return Number.isFinite(n) ? n.toFixed(6) : '0.000000';
 }
 
+function sanitizeDxfText(str) {
+  return String(str || '').replace(/[\r\n]+/g, ' ').trim();
+}
+
 // 計算不倒置的 CAD 文字角度（度）與偏移位置
 function computeTextPlacement(p1, p2, offsetCm) {
   const mx = (p1.x + p2.x) / 2;
@@ -116,6 +120,7 @@ export function generateDxf(project) {
   const layers = [
     { name: 'A-WALL-MEAS', color: 7, ltype: 'CONTINUOUS' },
     { name: 'A-WALL', color: 1, ltype: 'CONTINUOUS' },
+    { name: 'A-WALL-LOW', color: 30, ltype: 'CONTINUOUS' },
     { name: 'A-DOOR-WIN', color: 3, ltype: 'CONTINUOUS' },
     { name: 'A-CLNG', color: 6, ltype: 'DASHED' },
     { name: 'S-BEAM', color: 5, ltype: 'DASHED' },
@@ -143,14 +148,30 @@ export function generateDxf(project) {
   out += pair(0, 'SECTION');
   out += pair(2, 'ENTITIES');
 
-  // 1. 丈量牆線段（A-WALL-MEAS）與單段尺寸文字（A-DIM），略過跨牆輔助橋接段
+  const emitText = (layerName, x, y, height, text, deg = 0) => {
+    out += pair(0, 'TEXT');
+    out += pair(8, layerName);
+    out += pair(10, fmtCoord(x));
+    out += pair(20, fmtCoord(y));
+    out += pair(30, '0.000000');
+    out += pair(40, fmtCoord(height));
+    out += pair(1, sanitizeDxfText(text));
+    out += pair(50, fmtCoord(deg));
+    out += pair(72, 1); // 水平置中
+    out += pair(73, 2); // 垂直置中
+    out += pair(11, fmtCoord(x));
+    out += pair(21, fmtCoord(y));
+    out += pair(31, '0.000000');
+  };
+
+  // 1. 丈量牆線段（A-WALL-MEAS / 矮牆 A-WALL-LOW）、單段尺寸文字（A-DIM）與牆段註記（A-NOTE）
   for (const seg of project.segments) {
     if (seg.isBridge) continue;
     const ep = getSegmentEndpoints(seg, nodeMap);
     if (!ep) continue;
 
     out += pair(0, 'LINE');
-    out += pair(8, seg.layer || 'A-WALL-MEAS');
+    out += pair(8, seg.isLowWall ? 'A-WALL-LOW' : (seg.layer || 'A-WALL-MEAS'));
     out += pair(10, fmtCoord(ep.p1.x));
     out += pair(20, fmtCoord(ep.p1.y));
     out += pair(30, '0.000000');
@@ -159,26 +180,29 @@ export function generateDxf(project) {
     out += pair(31, '0.000000');
 
     const placement = computeTextPlacement(ep.p1, ep.p2, textOffset);
-    out += pair(0, 'TEXT');
-    out += pair(8, 'A-DIM');
-    out += pair(10, fmtCoord(placement.x));
-    out += pair(20, fmtCoord(placement.y));
-    out += pair(30, '0.000000');
-    out += pair(40, fmtCoord(textHeight));
-    out += pair(1, `${formatCm(seg.length)}`);
-    out += pair(50, fmtCoord(placement.deg));
-    out += pair(72, 1); // 水平置中
-    out += pair(73, 2); // 垂直置中
-    out += pair(11, fmtCoord(placement.x));
-    out += pair(21, fmtCoord(placement.y));
-    out += pair(31, '0.000000');
+    emitText('A-DIM', placement.x, placement.y, textHeight, `${formatCm(seg.length)}`, placement.deg);
+
+    const noteParts = [];
+    if (seg.isLowWall) {
+      noteParts.push(
+        Number.isFinite(seg.wallHeightCm) && seg.wallHeightCm > 0
+          ? `H:${formatCm(seg.wallHeightCm)}`
+          : 'LOW-WALL'
+      );
+    }
+    const cleanSegNote = sanitizeDxfText(seg.note);
+    if (cleanSegNote) noteParts.push(cleanSegNote);
+    if (noteParts.length > 0) {
+      const notePlace = computeTextPlacement(ep.p1, ep.p2, -textOffset * 1.15);
+      emitText('A-NOTE', notePlace.x, notePlace.y, textHeight * 0.8, noteParts.join(' | '), notePlace.deg);
+    }
   }
 
-  // 1b. 實體牆厚雙線圖層（A-WALL，已自動處理 90°/45° 轉角斜接與端點封口）
+  // 1b. 實體牆厚雙線圖層（A-WALL / 矮牆 A-WALL-LOW，已自動處理 90°/45° 轉角斜接與端點封口）
   const wallGeoms = computeWallGeometries(project, nodeMap);
-  const emitWallLine = (a, b) => {
+  const emitWallLine = (a, b, layerName) => {
     out += pair(0, 'LINE');
-    out += pair(8, 'A-WALL');
+    out += pair(8, layerName);
     out += pair(10, fmtCoord(a.x));
     out += pair(20, fmtCoord(a.y));
     out += pair(30, '0.000000');
@@ -187,10 +211,11 @@ export function generateDxf(project) {
     out += pair(31, '0.000000');
   };
   for (const wg of wallGeoms) {
-    emitWallLine(wg.posStart, wg.posEnd);
-    emitWallLine(wg.negStart, wg.negEnd);
-    if (wg.capStart) emitWallLine(wg.posStart, wg.negStart);
-    if (wg.capEnd) emitWallLine(wg.posEnd, wg.negEnd);
+    const wallLayer = wg.segment && wg.segment.isLowWall ? 'A-WALL-LOW' : 'A-WALL';
+    emitWallLine(wg.posStart, wg.posEnd, wallLayer);
+    emitWallLine(wg.negStart, wg.negEnd, wallLayer);
+    if (wg.capStart) emitWallLine(wg.posStart, wg.negStart, wallLayer);
+    if (wg.capEnd) emitWallLine(wg.posEnd, wg.negEnd, wallLayer);
   }
 
   // 1c. 門窗開口 2D 符號圖層（A-DOOR-WIN：單開門含 ARC 弧線 / 拉門 / 窗戶）
@@ -256,19 +281,12 @@ export function generateDxf(project) {
     // 使用純 ASCII 檢核文字以確保 AutoCAD 預設 SHX 字型不亂碼
     const tag = `CHK-${idx + 1} M:${formatCm(cl.measuredLength)} C:${formatCm(ev.computedLength)} D:${formatSignedCm(ev.diff)}`;
     const placement = computeTextPlacement(ev.p1, ev.p2, -textOffset * 0.9);
-    out += pair(0, 'TEXT');
-    out += pair(8, 'A-CHECK');
-    out += pair(10, fmtCoord(placement.x));
-    out += pair(20, fmtCoord(placement.y));
-    out += pair(30, '0.000000');
-    out += pair(40, fmtCoord(textHeight * 0.85));
-    out += pair(1, tag);
-    out += pair(50, fmtCoord(placement.deg));
-    out += pair(72, 1);
-    out += pair(73, 2);
-    out += pair(11, fmtCoord(placement.x));
-    out += pair(21, fmtCoord(placement.y));
-    out += pair(31, '0.000000');
+    emitText('A-CHECK', placement.x, placement.y, textHeight * 0.85, tag, placement.deg);
+    const cleanClNote = sanitizeDxfText(cl.note);
+    if (cleanClNote) {
+      const clNotePlace = computeTextPlacement(ev.p1, ev.p2, -textOffset * 1.95);
+      emitText('A-NOTE', clNotePlace.x, clNotePlace.y, textHeight * 0.78, cleanClNote, clNotePlace.deg);
+    }
   });
 
   // 3. 空間天花／樓板／地板高程（A-CLNG：全室 SH/CH/FL 基準高程＋局部落差矩形區）
@@ -374,19 +392,12 @@ export function generateDxf(project) {
     const wPart = bg.widthCm > 0 ? ` W:${formatCm(bg.widthCm)}` : '';
     const bmText = `BM-${idx + 1} BH:${formatCm(bg.bottomHeightCm)}${depthPart}${wPart}`;
     const placement = computeTextPlacement(bg.p1, bg.p2, textOffset * 0.85);
-    out += pair(0, 'TEXT');
-    out += pair(8, 'S-BEAM');
-    out += pair(10, fmtCoord(placement.x));
-    out += pair(20, fmtCoord(placement.y));
-    out += pair(30, '0.000000');
-    out += pair(40, fmtCoord(textHeight * 0.85));
-    out += pair(1, bmText);
-    out += pair(50, fmtCoord(placement.deg));
-    out += pair(72, 1);
-    out += pair(73, 2);
-    out += pair(11, fmtCoord(placement.x));
-    out += pair(21, fmtCoord(placement.y));
-    out += pair(31, '0.000000');
+    emitText('S-BEAM', placement.x, placement.y, textHeight * 0.85, bmText, placement.deg);
+    const cleanBmNote = sanitizeDxfText(bg.beam && bg.beam.note);
+    if (cleanBmNote) {
+      const bmNotePlace = computeTextPlacement(bg.p1, bg.p2, -textOffset * 0.9);
+      emitText('A-NOTE', bmNotePlace.x, bmNotePlace.y, textHeight * 0.78, cleanBmNote, bmNotePlace.deg);
+    }
   });
 
   out += pair(0, 'ENDSEC');

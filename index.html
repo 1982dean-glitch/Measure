@@ -137,6 +137,23 @@
           </div>
         </div>
 
+        <!-- 牆高切換（全高牆 vs 矮牆＋高度 H，矮牆分層匯出 CAD） -->
+        <div class="wall-inline-block">
+          <div class="wall-inline-head">
+            <span class="option-label">牆體高度</span>
+            <div class="wall-side-mini" id="segWallHeightModeGroup">
+              <button class="side-chip active" type="button" data-hmode="full">全高牆</button>
+              <button class="side-chip" type="button" data-hmode="low">矮牆</button>
+            </div>
+          </div>
+          <div id="segLowWallRow" class="wall-chips-row hidden">
+            <button class="wall-chip" type="button" data-wh="90">H90</button>
+            <button class="wall-chip" type="button" data-wh="110">H110</button>
+            <button class="wall-chip" type="button" data-wh="120">H120</button>
+            <input id="segWallHeightInput" class="wall-custom-input" type="number" inputmode="decimal" step="1" min="5" max="400" placeholder="高cm" />
+          </div>
+        </div>
+
         <!-- 方式 A：此牆門窗開口與中段 T 字分支入口 -->
         <div class="wall-inline-block">
           <div class="wall-inline-head">

@@ -855,24 +855,32 @@ export class MeasureCanvas {
     }
 
     const screenLen = Math.hypot(s2.x - s1.x, s2.y - s1.y);
+    const isLow = Boolean(seg.isLowWall);
 
     ctx.save();
     ctx.beginPath();
+    if (isLow) ctx.setLineDash([8, 4]);
     ctx.moveTo(s1.x, s1.y);
     ctx.lineTo(s2.x, s2.y);
     ctx.lineCap = 'round';
-    ctx.lineWidth = isSelected ? 4.5 : 3;
-    ctx.strokeStyle = isSelected ? '#fbbf24' : '#38bdf8';
+    ctx.lineWidth = isSelected ? 4.5 : (isLow ? 2.2 : 3);
+    ctx.strokeStyle = isSelected ? '#fbbf24' : (isLow ? '#2dd4bf' : '#38bdf8');
     ctx.stroke();
+    if (isLow) ctx.setLineDash([]);
 
     // LOD 防重疊：線段在螢幕投影超過 36px 才繪製尺寸標籤
     if (screenLen >= 36 || isSelected) {
-      const label = formatCm(seg.length);
+      let label = formatCm(seg.length);
+      if (isLow) {
+        const hVal = Number.isFinite(seg.wallHeightCm) && seg.wallHeightCm > 0 ? seg.wallHeightCm : 110;
+        const hStr = Number.isInteger(hVal) ? String(hVal) : formatCm(hVal);
+        label = `${label} · 矮H${hStr}`;
+      }
       this.drawAlignedPillLabel(ctx, s1, s2, label, {
         offsetPx: 16,
         bg: isSelected ? 'rgba(251, 191, 36, 0.95)' : 'rgba(15, 23, 34, 0.88)',
-        border: isSelected ? '#fbbf24' : 'rgba(56, 189, 248, 0.45)',
-        fg: isSelected ? '#0d131a' : '#f8fafc'
+        border: isSelected ? '#fbbf24' : (isLow ? 'rgba(45, 212, 191, 0.65)' : 'rgba(56, 189, 248, 0.45)'),
+        fg: isSelected ? '#0d131a' : (isLow ? '#99f6e4' : '#f8fafc')
       });
     }
     ctx.restore();
@@ -1005,6 +1013,7 @@ export class MeasureCanvas {
     const pe = pts[1];
     const ne = pts[2];
     const ns = pts[3];
+    const isLow = Boolean(wg.segment && wg.segment.isLowWall);
 
     ctx.save();
     // 牆體半透明填色
@@ -1014,11 +1023,14 @@ export class MeasureCanvas {
     ctx.lineTo(ne.x, ne.y);
     ctx.lineTo(ns.x, ns.y);
     ctx.closePath();
-    ctx.fillStyle = isSelected ? 'rgba(251, 191, 36, 0.24)' : 'rgba(56, 189, 248, 0.16)';
+    ctx.fillStyle = isSelected
+      ? 'rgba(251, 191, 36, 0.24)'
+      : (isLow ? 'rgba(45, 212, 191, 0.13)' : 'rgba(56, 189, 248, 0.16)');
     ctx.fill();
 
-    // 牆體雙線輪廓（斜接處不畫內部截線，僅在自由端或 T 叉封口）
+    // 牆體雙線輪廓（斜接處不畫內部截線，僅在自由端或 T 叉封口；矮牆以細虛線區分）
     ctx.beginPath();
+    if (isLow) ctx.setLineDash([6, 4]);
     ctx.moveTo(ps.x, ps.y);
     ctx.lineTo(pe.x, pe.y);
     ctx.moveTo(ns.x, ns.y);
@@ -1031,8 +1043,10 @@ export class MeasureCanvas {
       ctx.moveTo(pe.x, pe.y);
       ctx.lineTo(ne.x, ne.y);
     }
-    ctx.lineWidth = isSelected ? 2 : 1.4;
-    ctx.strokeStyle = isSelected ? 'rgba(251, 191, 36, 0.9)' : 'rgba(125, 211, 252, 0.72)';
+    ctx.lineWidth = isSelected ? 2 : (isLow ? 1.2 : 1.4);
+    ctx.strokeStyle = isSelected
+      ? 'rgba(251, 191, 36, 0.9)'
+      : (isLow ? 'rgba(45, 212, 191, 0.85)' : 'rgba(125, 211, 252, 0.72)');
     ctx.stroke();
     ctx.restore();
   }

@@ -96,6 +96,9 @@ class MeasureApp {
       segWallSideGroup: document.getElementById('segWallSideGroup'),
       segWallPresetGroup: document.getElementById('segWallPresetGroup'),
       segWallCustomInput: document.getElementById('segWallCustomInput'),
+      segWallHeightModeGroup: document.getElementById('segWallHeightModeGroup'),
+      segLowWallRow: document.getElementById('segLowWallRow'),
+      segWallHeightInput: document.getElementById('segWallHeightInput'),
       btnBranchWall: document.getElementById('btnBranchWall'),
       btnAddOpening: document.getElementById('btnAddOpening'),
       segOpeningsList: document.getElementById('segOpeningsList'),
@@ -476,6 +479,29 @@ class MeasureApp {
         this.segWallDraft.offsetSide = btn.dataset.side;
         this.renderSegWallDraft();
       });
+    });
+
+    this.el.segWallHeightModeGroup.querySelectorAll('.side-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const isLow = btn.dataset.hmode === 'low';
+        this.segWallDraft.isLowWall = isLow;
+        if (isLow && (!Number.isFinite(this.segWallDraft.wallHeightCm) || this.segWallDraft.wallHeightCm <= 0)) {
+          this.segWallDraft.wallHeightCm = 110;
+        }
+        this.renderSegWallDraft();
+      });
+    });
+    this.el.segLowWallRow.querySelectorAll('.wall-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.segWallDraft.isLowWall = true;
+        this.segWallDraft.wallHeightCm = parseFloat(btn.dataset.wh);
+        this.renderSegWallDraft();
+      });
+    });
+    this.el.segWallHeightInput.addEventListener('input', () => {
+      const v = parseFloat(this.el.segWallHeightInput.value);
+      this.segWallDraft.wallHeightCm = Number.isFinite(v) && v > 0 ? Math.min(400, v) : 0;
+      this.renderSegWallDraft(true);
     });
 
     // 方式 A：此牆門窗入口、中段分支與門窗編輯彈窗事件
@@ -932,13 +958,16 @@ class MeasureApp {
     this.resizeMode = 'shift_downstream';
 
     const dw = this.store.project.settings.defaultWall || { thicknessCm: 15.0, offsetSide: 'right' };
+    const isLow = Boolean(seg.isLowWall);
+    const lowH = isLow && Number.isFinite(seg.wallHeightCm) && seg.wallHeightCm > 0 ? seg.wallHeightCm : 110;
     this.segWallDraft = seg.wall && seg.wall.thicknessCm > 0
-      ? { thicknessCm: seg.wall.thicknessCm, offsetSide: seg.wall.offsetSide || 'right' }
-      : { thicknessCm: 0, offsetSide: dw.offsetSide || 'right' };
+      ? { thicknessCm: seg.wall.thicknessCm, offsetSide: seg.wall.offsetSide || 'right', isLowWall: isLow, wallHeightCm: lowH }
+      : { thicknessCm: 0, offsetSide: dw.offsetSide || 'right', isLowWall: isLow, wallHeightCm: lowH };
 
     this.el.keypadTitle.textContent = '修改線段尺寸與牆厚';
     const wallDesc = seg.wall && seg.wall.thicknessCm > 0 ? ` · 牆厚 ${formatCm(seg.wall.thicknessCm)} cm` : ' · 單線';
-    this.el.keypadSubtitle.textContent = `目前長度 ${formatCm(seg.length)} cm · 角度 ${Math.round(seg.angleDeg)}°${wallDesc}`;
+    const heightDesc = isLow ? ` · 矮牆 H${formatCm(lowH)}cm` : '';
+    this.el.keypadSubtitle.textContent = `目前長度 ${formatCm(seg.length)} cm · 角度 ${Math.round(seg.angleDeg)}°${wallDesc}${heightDesc}`;
     this.hideKeypadMetaBoxes();
     this.el.resizeModeBox.classList.remove('hidden');
     this.el.noteRow.classList.remove('hidden');
@@ -1200,7 +1229,7 @@ class MeasureApp {
   }
 
   renderSegWallDraft(skipInputSync = false) {
-    const { thicknessCm, offsetSide } = this.segWallDraft;
+    const { thicknessCm, offsetSide, isLowWall, wallHeightCm } = this.segWallDraft;
     this.el.segWallPresetGroup.querySelectorAll('.wall-chip').forEach((btn) => {
       const v = parseFloat(btn.dataset.thick);
       btn.classList.toggle('active', Math.abs(v - thicknessCm) < 0.05);
@@ -1213,6 +1242,22 @@ class MeasureApp {
     this.el.segWallSideGroup.querySelectorAll('.side-chip').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.side === offsetSide);
     });
+
+    const lowMode = Boolean(isLowWall);
+    this.el.segWallHeightModeGroup.querySelectorAll('.side-chip').forEach((btn) => {
+      btn.classList.toggle('active', (btn.dataset.hmode === 'low') === lowMode);
+    });
+    this.el.segLowWallRow.classList.toggle('hidden', !lowMode);
+    if (lowMode) {
+      const h = Number.isFinite(wallHeightCm) && wallHeightCm > 0 ? wallHeightCm : 110;
+      this.el.segLowWallRow.querySelectorAll('.wall-chip').forEach((btn) => {
+        const w = parseFloat(btn.dataset.wh);
+        btn.classList.toggle('active', Math.abs(w - h) < 0.05);
+      });
+      if (!skipInputSync) {
+        this.el.segWallHeightInput.value = String(round1(h));
+      }
+    }
   }
 
   openKeypadForNewCheckLine(draft) {
@@ -1939,16 +1984,23 @@ class MeasureApp {
       const wall = this.segWallDraft && this.segWallDraft.thicknessCm > 0
         ? { thicknessCm: round1(this.segWallDraft.thicknessCm), offsetSide: this.segWallDraft.offsetSide || 'right' }
         : null;
+      const isLowWall = Boolean(this.segWallDraft && this.segWallDraft.isLowWall);
+      const wallHeightCm = isLowWall
+        ? (this.segWallDraft.wallHeightCm > 0 ? round1(this.segWallDraft.wallHeightCm) : 110)
+        : null;
       const res = this.store.updateSegment(ctx.segmentId, {
         lengthCm: rounded,
         mode: this.resizeMode,
         note,
-        wall
+        wall,
+        isLowWall,
+        wallHeightCm
       });
       if (res.ok) {
         const modeText = this.resizeMode === 'shift_downstream' ? '自動整體平移' : '僅移動終點';
         const wallText = wall ? ` · 牆厚 ${formatCm(wall.thicknessCm)}cm` : ' · 單線';
-        this.showToast(`已更新 ${formatCm(rounded)} cm（${modeText}${wallText}）`);
+        const heightText = isLowWall ? ` · 矮牆 H${formatCm(wallHeightCm)}` : '';
+        this.showToast(`已更新 ${formatCm(rounded)} cm（${modeText}${wallText}${heightText}）`);
       }
       return;
     }

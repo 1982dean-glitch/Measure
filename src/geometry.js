@@ -630,6 +630,8 @@ export function splitSegmentInProject(project, segmentId, offsetFromStartCm, mak
   }
 
   const lenB = Math.max(0.1, round1((Number(seg.length) || actualLen) - d));
+  const lowWallFlag = Boolean(seg.isLowWall);
+  const lowWallH = lowWallFlag && Number.isFinite(seg.wallHeightCm) && seg.wallHeightCm > 0 ? round1(seg.wallHeightCm) : null;
   const segA = {
     id: makeId('s'),
     startNodeId: seg.startNodeId,
@@ -638,6 +640,8 @@ export function splitSegmentInProject(project, segmentId, offsetFromStartCm, mak
     angleDeg: seg.angleDeg,
     layer: seg.layer || 'A-WALL-MEAS',
     note: seg.note || '',
+    isLowWall: lowWallFlag,
+    wallHeightCm: lowWallH,
     wall: wallCopyA,
     openings: openingsA
   };
@@ -649,6 +653,8 @@ export function splitSegmentInProject(project, segmentId, offsetFromStartCm, mak
     angleDeg: seg.angleDeg,
     layer: seg.layer || 'A-WALL-MEAS',
     note: seg.note || '',
+    isLowWall: lowWallFlag,
+    wallHeightCm: lowWallH,
     wall: wallCopyB,
     openings: openingsB
   };
@@ -693,6 +699,16 @@ function wallsMatchForMerge(w1, w2) {
   );
 }
 
+function segmentHeightsMatchForMerge(s1, s2) {
+  const low1 = Boolean(s1.isLowWall);
+  const low2 = Boolean(s2.isLowWall);
+  if (low1 !== low2) return false;
+  if (!low1) return true;
+  const h1 = Number.isFinite(s1.wallHeightCm) ? s1.wallHeightCm : 0;
+  const h2 = Number.isFinite(s2.wallHeightCm) ? s2.wallHeightCm : 0;
+  return Math.abs(h1 - h2) < 0.05;
+}
+
 /**
  * 當某個中段節點的支線被刪除後，若剩餘兩條共線且同向同牆厚的主牆段，自動合併回單一長牆
  */
@@ -721,6 +737,7 @@ export function mergeCollinearWallsInProject(project, candidateNodeIds, makeId) 
 
     if (first.startNodeId === second.endNodeId) continue;
     if (!wallsMatchForMerge(first.wall, second.wall)) continue;
+    if (!segmentHeightsMatchForMerge(first, second)) continue;
 
     const nodeMap = getNodeMap(project);
     const pStart = nodeMap.get(first.startNodeId);
@@ -764,6 +781,8 @@ export function mergeCollinearWallsInProject(project, candidateNodeIds, makeId) 
       angleDeg: radToDeg(Math.atan2(pEnd.y - pStart.y, pEnd.x - pStart.x)),
       layer: first.layer || 'A-WALL-MEAS',
       note: mergedNote,
+      isLowWall: Boolean(first.isLowWall),
+      wallHeightCm: first.isLowWall && Number.isFinite(first.wallHeightCm) ? round1(first.wallHeightCm) : null,
       wall: first.wall ? { ...first.wall } : null,
       openings
     };

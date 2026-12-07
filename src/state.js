@@ -429,7 +429,7 @@ export class MeasureStore {
   }
 
   // 新增一條由尺寸驅動的牆線段（支援 crossWallShiftCm 從對側牆面起算，保留無形拓撲橋接）
-  addSegment({ startNodeId, startPoint, angleDeg, lengthCm, snapEndNodeId = null, crossWallShiftCm = 0, note = '' }) {
+  addSegment({ startNodeId, startPoint, angleDeg, lengthCm, snapEndNodeId = null, crossWallShiftCm = 0, note = '', isLowWall = false, wallHeightCm = null }) {
     this.pushHistory();
     const p = this.project;
     const nodeMap = getNodeMap(p);
@@ -494,6 +494,11 @@ export class MeasureStore {
         ? { thicknessCm: round1(dw.thicknessCm), offsetSide: dw.offsetSide || 'right' }
         : null;
 
+    const lowFlag = Boolean(isLowWall);
+    const lowH = lowFlag && Number.isFinite(Number(wallHeightCm)) && Number(wallHeightCm) > 0
+      ? round1(Number(wallHeightCm))
+      : null;
+
     const seg = {
       id: makeId('s'),
       startNodeId: sNode.id,
@@ -502,6 +507,8 @@ export class MeasureStore {
       angleDeg: actualAngle,
       layer: 'A-WALL-MEAS',
       note,
+      isLowWall: lowFlag,
+      wallHeightCm: lowH,
       wall: defaultWallObj,
       openings: []
     };
@@ -517,8 +524,8 @@ export class MeasureStore {
     return { segment: seg, closureGapCm, closedToExisting: eNode.id === snapEndNodeId };
   }
 
-  // 修改既有線段尺寸與牆厚（雙模式：shift_downstream / move_end_only）
-  updateSegment(segmentId, { lengthCm, mode = 'shift_downstream', note, wall }) {
+  // 修改既有線段尺寸、牆厚與矮牆高度（雙模式：shift_downstream / move_end_only）
+  updateSegment(segmentId, { lengthCm, mode = 'shift_downstream', note, wall, isLowWall, wallHeightCm }) {
     this.pushHistory();
     const p = this.project;
     const seg = p.segments.find((s) => s.id === segmentId);
@@ -535,6 +542,18 @@ export class MeasureStore {
       } else {
         seg.wall = null;
       }
+    }
+    if (typeof isLowWall === 'boolean') {
+      seg.isLowWall = isLowWall;
+      if (!isLowWall) {
+        seg.wallHeightCm = null;
+      } else {
+        const h = Number(wallHeightCm);
+        seg.wallHeightCm = Number.isFinite(h) && h > 0 ? round1(h) : 110;
+      }
+    } else if (seg.isLowWall && wallHeightCm !== undefined) {
+      const h = Number(wallHeightCm);
+      seg.wallHeightCm = Number.isFinite(h) && h > 0 ? round1(h) : null;
     }
     this.saveToStorage();
     this.notify();
