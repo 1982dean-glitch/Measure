@@ -590,6 +590,137 @@ export function splitSegmentInProject(project, segmentId, offsetFromStartCm, mak
   return { ok: true, branchNode, segA, segB };
 }
 
+function wallsMatchForMerge(w1, w2) {
+  const has1 = Boolean(w1 && Number.isFinite(w1.thicknessCm) && w1.thicknessCm > 0);
+  const has2 = Boolean(w2 && Number.isFinite(w2.thicknessCm) && w2.thicknessCm > 0);
+  if (!has1 && !has2) return true;
+  if (has1 !== has2) return false;
+  return (
+    Math.abs(w1.thicknessCm - w2.thicknessCm) < 0.05 &&
+    (w1.offsetSide || 'right') === (w2.offsetSide || 'right')
+  );
+}
+
+/**
+ * 當某個中段節點的支線被刪除後，若剩餘兩條共線且同向同牆厚的主牆段，自動合併回單一長牆
+ */
+export function mergeCollinearWallsInProject(project, candidateNodeIds, makeId) {
+  const mergedResults = [];
+  if (!candidateNodeIds) return mergedResults;
+
+  for (const nodeId of candidateNodeIds) {
+    const touching = project.segments.filter(
+      (s) => s.startNodeId === nodeId || s.endNodeId === nodeId
+    );
+    if (touching.length !== 2) continue;
+    if (touching[0].isBridge || touching[1].isBridge) continue;
+
+    let first = null;
+    let second = null;
+    if (touching[0].endNodeId === nodeId && touching[1].startNodeId === nodeId) {
+      first = touching[0];
+      second = touching[1];
+    } else if (touching[1].endNodeId === nodeId && touching[0].startNodeId === nodeId) {
+      first = touching[1];
+      second = touching[0];
+    } else {
+      continue;
+    }
+
+    if (first.startNodeId === second.endNodeId) continue;
+    if (!wallsMatchForMerge(first.wall, second.wall)) continue;
+
+    const nodeMap = getNodeMap(project);
+    const pStart = nodeMap.get(first.startNodeId);
+    const pMid = nodeMap.get(nodeId);
+    const pEnd = nodeMap.get(second.endNodeId);
+    if (!pStart || !pMid || !pEnd) continue;
+
+    const len1 = distance(pStart, pMid);
+    const len2 = distance(pMid, pEnd);
+    const totalActualLen = distance(pStart, pEnd);
+    if (len1 < 1e-6 || len2 < 1e-6 || totalActualLen < 1e-6) continue;
+
+    const dot =
+      ((pMid.x - pStart.x) * (pEnd.x - pMid.x) + (pMid.y - pStart.y) * (pEnd.y - pMid.y)) /
+      (len1 * len2);
+    if (dot < 0.999) continue;
+
+    const lenA = Number(first.length) || len1;
+    const lenB = Number(second.length) || len2;
+    const mergedLen = round1(lenA + lenB);
+
+    const openings = [
+      ...(Array.isArray(first.openings) ? first.openings.map((op) => ({ ...op })) : []),
+      ...(Array.isArray(second.openings)
+        ? second.openings.map((op) => ({
+            ...op,
+            offsetFromStartCm: round1((Number(op.offsetFromStartCm) || 0) + lenA)
+          }))
+        : [])
+    ];
+
+    const n1 = (first.note || '').trim();
+    const n2 = (second.note || '').trim();
+    const mergedNote = n1 && n2 && n1 !== n2 ? `${n1} / ${n2}` : n1 || n2;
+
+    const mergedSeg = {
+      id: makeId('s'),
+      startNodeId: first.startNodeId,
+      endNodeId: second.endNodeId,
+      length: mergedLen,
+      angleDeg: radToDeg(Math.atan2(pEnd.y - pStart.y, pEnd.x - pStart.x)),
+      layer: first.layer || 'A-WALL-MEAS',
+      note: mergedNote,
+      wall: first.wall ? { ...first.wall } : null,
+      openings
+    };
+
+    const idx1 = project.segments.indexOf(first);
+    const idx2 = project.segments.indexOf(second);
+    const insertIdx = Math.min(idx1, idx2);
+    project.segments = project.segments.filter((s) => s.id !== first.id && s.id !== second.id);
+    project.segments.splice(insertIdx, 0, mergedSeg);
+
+    const remapMergedAnchor = (anchor) => {
+      if (!anchor) return;
+      if (anchor.type === 'node' && anchor.nodeId === nodeId) {
+        anchor.type = 'segment';
+        anchor.nodeId = null;
+        anchor.segmentId = mergedSeg.id;
+        anchor.t = Math.max(0, Math.min(1, len1 / totalActualLen));
+      } else if (anchor.type === 'segment' && anchor.segmentId === first.id) {
+        anchor.segmentId = mergedSeg.id;
+        anchor.t = Math.max(0, Math.min(1, (typeof anchor.t === 'number' ? anchor.t : 0.5) * (len1 / totalActualLen)));
+      } else if (anchor.type === 'segment' && anchor.segmentId === second.id) {
+        anchor.segmentId = mergedSeg.id;
+        anchor.t = Math.max(
+          0,
+          Math.min(1, (len1 + (typeof anchor.t === 'number' ? anchor.t : 0.5) * len2) / totalActualLen)
+        );
+      }
+    };
+
+    for (const cl of project.checkLines || []) {
+      remapMergedAnchor(cl.start);
+      remapMergedAnchor(cl.end);
+    }
+    for (const bm of (project.extensions && project.extensions.beams) || []) {
+      remapMergedAnchor(bm.start);
+      remapMergedAnchor(bm.end);
+    }
+
+    project.nodes = project.nodes.filter((n) => n.id !== nodeId);
+    mergedResults.push({ mergedSegment: mergedSeg, lengthCm: mergedLen });
+  }
+
+  if (mergedResults.length > 0) {
+    syncCheckLines(project);
+    syncBeams(project);
+  }
+  return mergedResults;
+}
+
 // 無限直線交點（p + t*d1 與 q + u*d2），平行時回傳 null
 function intersectLines(p, d1, q, d2) {
   const denom = d1.x * d2.y - d1.y * d2.x;

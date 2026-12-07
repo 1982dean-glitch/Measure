@@ -7,6 +7,7 @@ import {
   getNodeMap,
   resizeSegmentInProject,
   splitSegmentInProject,
+  mergeCollinearWallsInProject,
   syncCheckLines,
   syncBeams
 } from './geometry.js';
@@ -632,16 +633,32 @@ export class MeasureStore {
   deleteSegment(segmentId) {
     this.pushHistory();
     const p = this.project;
+    const targetSeg = p.segments.find((s) => s.id === segmentId);
+    const touchedNodeIds = new Set();
+    if (targetSeg) {
+      touchedNodeIds.add(targetSeg.startNodeId);
+      touchedNodeIds.add(targetSeg.endNodeId);
+    }
+
     p.segments = p.segments.filter((s) => s.id !== segmentId);
 
-    // 若某跨牆輔助橋接段終點已無任何實體牆連接，一併清理
+    // 若某跨牆輔助橋接段終點已無任何實體牆連接，一併清理並記錄其起點供檢查合併
     const realUsedNodes = new Set();
     for (const s of p.segments) {
       if (s.isBridge) continue;
       realUsedNodes.add(s.startNodeId);
       realUsedNodes.add(s.endNodeId);
     }
-    p.segments = p.segments.filter((s) => !s.isBridge || realUsedNodes.has(s.endNodeId));
+    const keptSegments = [];
+    for (const s of p.segments) {
+      if (s.isBridge && !realUsedNodes.has(s.endNodeId)) {
+        touchedNodeIds.add(s.startNodeId);
+        touchedNodeIds.add(s.endNodeId);
+      } else {
+        keptSegments.push(s);
+      }
+    }
+    p.segments = keptSegments;
 
     this.cleanupOrphanNodes();
     // 解除綁定該線段的檢核線與外露梁錨點（保留其最後座標改為 free）
@@ -660,10 +677,18 @@ export class MeasureStore {
       detachSeg(bm.start);
       detachSeg(bm.end);
     }
+
+    // 無支線時自動將剩餘共線同牆厚主牆合併回單一長牆（例如 150 + 350 -> 500.0）
+    const mergedResults = mergeCollinearWallsInProject(p, touchedNodeIds, makeId);
+
     this.restoreActiveNode();
     this.selectedSegmentId = null;
     this.saveToStorage();
     this.notify();
+
+    return {
+      mergedLengths: mergedResults.map((r) => r.lengthCm)
+    };
   }
 
   cleanupOrphanNodes() {

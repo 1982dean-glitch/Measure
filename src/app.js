@@ -2004,8 +2004,13 @@ class MeasureApp {
     const ctx = this.keypadCtx;
     this.closeKeypad();
     if (ctx.kind === 'edit-seg') {
-      this.store.deleteSegment(ctx.segmentId);
-      this.showToast('已刪除線段');
+      const delRes = this.store.deleteSegment(ctx.segmentId);
+      if (delRes && delRes.mergedLengths && delRes.mergedLengths.length > 0) {
+        const lenStr = delRes.mergedLengths.map((l) => formatCm(l)).join('、');
+        this.showToast(`已刪除線段，無支線主牆已自動合併回 ${lenStr} cm`);
+      } else {
+        this.showToast('已刪除線段');
+      }
     } else if (ctx.kind === 'edit-check') {
       this.store.deleteCheckLine(ctx.checkLineId);
       this.showToast('已刪除檢核線');
