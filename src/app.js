@@ -121,6 +121,13 @@ class MeasureApp {
       },
       onSelectCheckLine: (cl) => {
         this.openKeypadForEditCheckLine(cl);
+      },
+      onEdgeUndo: () => {
+        if (this.store.undo()) {
+          this.showToast('↶ 已返回上一步');
+        } else {
+          this.showToast('目前已無上一步可復原');
+        }
       }
     });
   }

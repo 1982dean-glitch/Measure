@@ -22,6 +22,12 @@ import {
 export const MIN_SCALE = 0.04; // px/cm -> 360px 可顯示 9000 cm (> 4000 cm)
 export const MAX_SCALE = 80.0; // px/cm -> 1 cm 顯示為 80 px
 
+const LEFT_EDGE_UNDO_ZONE_PX = 56; // 螢幕左側右滑「上一步」感應區寬度
+const EDGE_UNDO_TRIGGER_PX = 64;   // 往右滑達此距離即觸發上一步
+const DOUBLE_TAP_WINDOW_MS = 340;  // Google Maps 風格雙擊按住縮放判定時間
+const DOUBLE_TAP_RADIUS_PX = 44;
+const ONE_FINGER_ZOOM_SENSITIVITY = 0.009;
+
 export class MeasureCanvas {
   constructor(canvasEl, store, callbacks) {
     this.canvas = canvasEl;
@@ -48,6 +54,7 @@ export class MeasureCanvas {
     this.pointers = new Map();
     this.pinchState = null;
     this.dragState = null;
+    this.lastTapInfo = null;
 
     this.bindEvents();
     this.resize();
@@ -165,6 +172,7 @@ export class MeasureCanvas {
     // 雙指進入縮放/平移模式，立刻取消單指草稿避免誤畫
     if (this.pointers.size === 2) {
       this.dragState = null;
+      this.lastTapInfo = null;
       const [pA, pB] = Array.from(this.pointers.values());
       this.pinchState = {
         startDist: Math.max(10, Math.hypot(pB.x - pA.x, pB.y - pA.y)),
@@ -180,12 +188,38 @@ export class MeasureCanvas {
     const worldPt = screenToWorld(pt, this.view);
     const project = this.store.project;
 
+    // 偵測 Google Maps 風格：快點兩下並按住，往上滑放大、往下滑縮小
+    const now = performance.now();
+    if (
+      this.lastTapInfo &&
+      now - this.lastTapInfo.time <= DOUBLE_TAP_WINDOW_MS &&
+      Math.hypot(pt.x - this.lastTapInfo.x, pt.y - this.lastTapInfo.y) <= DOUBLE_TAP_RADIUS_PX
+    ) {
+      this.lastTapInfo = null;
+      this.dragState = {
+        kind: 'one-finger-zoom',
+        pointerId: e.pointerId,
+        anchorScreen: pt,
+        anchorWorld: worldPt,
+        startY: pt.y,
+        currentY: pt.y,
+        startScale: this.view.scale,
+        moved: false
+      };
+      this.render();
+      return;
+    }
+
+    const fromLeftEdge = pt.x <= LEFT_EDGE_UNDO_ZONE_PX;
+
     if (this.mode === 'pan') {
       this.dragState = {
         kind: 'pan',
         pointerId: e.pointerId,
+        downScreen: pt,
         startScreen: pt,
         lastScreen: pt,
+        fromLeftEdge,
         moved: false
       };
       return;
@@ -215,6 +249,7 @@ export class MeasureCanvas {
         pointerType: e.pointerType,
         downScreen: pt,
         currentScreen: pt,
+        fromLeftEdge,
         moved: false,
         startNodeId,
         startWorld,
@@ -236,6 +271,7 @@ export class MeasureCanvas {
         pointerType: e.pointerType,
         downScreen: pt,
         currentScreen: pt,
+        fromLeftEdge,
         moved: false,
         startSnap,
         endSnap: startSnap,
@@ -270,6 +306,55 @@ export class MeasureCanvas {
     }
 
     if (!this.dragState || this.dragState.pointerId !== e.pointerId) return;
+
+    // 單指雙擊按住上下滑縮放：向上滑（dy < 0）放大、向下滑（dy > 0）縮小
+    if (this.dragState.kind === 'one-finger-zoom') {
+      const dy = pt.y - this.dragState.startY;
+      if (Math.abs(dy) > 6) this.dragState.moved = true;
+      this.dragState.currentY = pt.y;
+
+      const factor = Math.exp(-dy * ONE_FINGER_ZOOM_SENSITIVITY);
+      const nextScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, this.dragState.startScale * factor));
+      this.view.scale = nextScale;
+      this.view.offsetX = this.dragState.anchorScreen.x - this.dragState.anchorWorld.x * nextScale;
+      this.view.offsetY = this.dragState.anchorScreen.y + this.dragState.anchorWorld.y * nextScale;
+
+      this.render();
+      this.updateScaleHud();
+      return;
+    }
+
+    // 螢幕左側往右滑：上一步（Undo）進行中
+    if (this.dragState.kind === 'edge-undo') {
+      const dx = Math.max(0, pt.x - this.dragState.downScreen.x);
+      this.dragState.dx = dx;
+      this.dragState.currentScreen = pt;
+      this.dragState.triggered = dx >= EDGE_UNDO_TRIGGER_PX;
+      this.render();
+      return;
+    }
+
+    // 若起筆在螢幕左側感應區，檢測是否為「水平往右滑（上一步）」手勢
+    if (this.dragState.fromLeftEdge && !this.dragState.moved) {
+      const edgeDx = pt.x - this.dragState.downScreen.x;
+      const edgeDy = pt.y - this.dragState.downScreen.y;
+      if (Math.hypot(edgeDx, edgeDy) > 12) {
+        if (edgeDx > 10 && edgeDx > Math.abs(edgeDy) * 1.4) {
+          this.dragState = {
+            kind: 'edge-undo',
+            pointerId: e.pointerId,
+            downScreen: this.dragState.downScreen,
+            currentScreen: pt,
+            dx: edgeDx,
+            triggered: edgeDx >= EDGE_UNDO_TRIGGER_PX,
+            moved: true
+          };
+          this.render();
+          return;
+        }
+        this.dragState.fromLeftEdge = false;
+      }
+    }
 
     if (this.dragState.kind === 'pan') {
       const dx = pt.x - this.dragState.lastScreen.x;
@@ -370,12 +455,37 @@ export class MeasureCanvas {
     const pt = this.getLocalPoint(e);
     const worldPt = screenToWorld(pt, this.view);
 
-    // 輕點（未拖曳）：選取既有檢核線、線段，或點節點設為下一個接續起點
-    if (!state.moved) {
-      this.handleTap(worldPt);
+    // 單指雙擊按住縮放結束（若雙擊未拖曳則比照 Google Maps 放大 1.5x）
+    if (state.kind === 'one-finger-zoom') {
+      if (!state.moved) {
+        this.zoomBy(1.5, state.anchorScreen);
+      }
       this.render();
       return;
     }
+
+    // 螢幕左側往右滑觸發上一步（復原）
+    if (state.kind === 'edge-undo') {
+      if (state.triggered && this.cb && this.cb.onEdgeUndo) {
+        this.cb.onEdgeUndo();
+      }
+      this.render();
+      return;
+    }
+
+    // 輕點（未拖曳）：選取既有檢核線、線段，或點節點設為下一個接續起點
+    if (!state.moved) {
+      const openedModal = this.handleTap(worldPt);
+      if (!openedModal) {
+        this.lastTapInfo = { time: performance.now(), x: pt.x, y: pt.y };
+      } else {
+        this.lastTapInfo = null;
+      }
+      this.render();
+      return;
+    }
+
+    this.lastTapInfo = null;
 
     if (state.kind === 'draw' && state.previewLengthCm > 0.2) {
       if (this.cb && this.cb.onFinishDrawSegment) {
@@ -421,7 +531,7 @@ export class MeasureCanvas {
         if (this.cb && this.cb.onSelectCheckLine) {
           this.cb.onSelectCheckLine(hitCheck.checkLine);
         }
-        return;
+        return true;
       }
     }
 
@@ -433,7 +543,7 @@ export class MeasureCanvas {
         if (this.cb && this.cb.onSelectNode) {
           this.cb.onSelectNode(hitNode.node);
         }
-        return;
+        return false;
       }
     }
 
@@ -445,12 +555,13 @@ export class MeasureCanvas {
       if (this.cb && this.cb.onSelectSegment) {
         this.cb.onSelectSegment(hitSeg.segment);
       }
-      return;
+      return true;
     }
 
     // 點空白處取消選取
     this.store.selectedSegmentId = null;
     this.store.selectedCheckLineId = null;
+    return false;
   }
 
   // ==================== 繪圖渲染 ====================
@@ -518,12 +629,18 @@ export class MeasureCanvas {
       ctx.stroke();
     }
 
-    // 7. 繪製拖曳預覽（牆線或檢核線）
-    if (this.dragState && this.dragState.moved) {
-      if (this.dragState.kind === 'draw') {
-        this.drawWallPreview(ctx, this.dragState);
-      } else if (this.dragState.kind === 'check') {
-        this.drawCheckPreview(ctx, this.dragState);
+    // 7. 繪製拖曳預覽與手勢視覺回饋
+    if (this.dragState) {
+      if (this.dragState.kind === 'one-finger-zoom') {
+        this.drawOneFingerZoomOverlay(ctx, this.dragState);
+      } else if (this.dragState.kind === 'edge-undo') {
+        this.drawEdgeUndoOverlay(ctx, this.dragState);
+      } else if (this.dragState.moved) {
+        if (this.dragState.kind === 'draw') {
+          this.drawWallPreview(ctx, this.dragState);
+        } else if (this.dragState.kind === 'check') {
+          this.drawCheckPreview(ctx, this.dragState);
+        }
       }
     }
 
@@ -580,8 +697,8 @@ export class MeasureCanvas {
     ctx.font = '600 16px -apple-system, BlinkMacSystemFont, "Noto Sans TC", sans-serif';
     ctx.fillText('在畫布上單指拖曳畫出第一條牆線', this.width / 2, this.height / 2 - 10);
     ctx.font = '400 13px -apple-system, BlinkMacSystemFont, "Noto Sans TC", sans-serif';
-    ctx.fillStyle = 'rgba(148, 163, 184, 0.52)';
-    ctx.fillText('放開後會自動拉直並輸入 cm 尺寸 · 雙指可縮放 1～4000 cm', this.width / 2, this.height / 2 + 16);
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.56)';
+    ctx.fillText('點兩下按住上滑放大／下滑縮小 · 左側往右滑可返回上一步', this.width / 2, this.height / 2 + 16);
     ctx.restore();
   }
 
@@ -768,6 +885,50 @@ export class MeasureCanvas {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(text, clampedX, clampedY + 0.5);
+    ctx.restore();
+  }
+
+  drawOneFingerZoomOverlay(ctx, state) {
+    const { x, y } = state.anchorScreen;
+    const dy = state.currentY - state.startY;
+    const dirLabel = dy < -8 ? '▲ 放大中' : dy > 8 ? '▼ 縮小中' : '▲ 上滑放大 / ▼ 下滑縮小';
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, y, 22, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#38bdf8';
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(x, y, 4, 0, Math.PI * 2);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fill();
+
+    this.drawFloatingTag(ctx, x, y - 36, dirLabel, '#38bdf8');
+    ctx.restore();
+  }
+
+  drawEdgeUndoOverlay(ctx, state) {
+    const progress = Math.min(1, state.dx / EDGE_UNDO_TRIGGER_PX);
+    const y = Math.max(70, Math.min(this.height - 70, state.currentScreen.y));
+    const canUndo = this.store.canUndo;
+    const label = !canUndo
+      ? '已無上一步'
+      : state.triggered
+        ? '↶ 放開返回上一步'
+        : '↶ 繼續右滑返回上一步';
+
+    ctx.save();
+    // 左側柔光導引條
+    ctx.fillStyle = state.triggered && canUndo ? 'rgba(56, 189, 248, 0.25)' : 'rgba(148, 163, 184, 0.14)';
+    ctx.fillRect(0, 0, Math.min(12, 4 + progress * 8), this.height);
+
+    const pillX = 16 + progress * 74;
+    const border = !canUndo ? '#64748b' : state.triggered ? '#34d399' : '#38bdf8';
+    this.drawFloatingTag(ctx, pillX + 54, y, label, border);
     ctx.restore();
   }
 
