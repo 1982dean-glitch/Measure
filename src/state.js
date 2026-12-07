@@ -6,7 +6,8 @@ import {
   distance,
   getNodeMap,
   resizeSegmentInProject,
-  syncCheckLines
+  syncCheckLines,
+  syncBeams
 } from './geometry.js';
 
 const STORAGE_KEY = 'measure_pwa_store_v1';
@@ -46,6 +47,11 @@ export function createEmptyProject(name = '新丈量空間') {
     segments: [],
     checkLines: [],
     extensions: {
+      ceilingBase: {
+        mode: 'sh',
+        heightCm: null,
+        slabHeightCm: null
+      },
       furniture: [],
       ceilings: [],
       beams: []
@@ -177,9 +183,38 @@ export function createSampleProject() {
       }
     ],
     extensions: {
+      ceilingBase: {
+        mode: 'sh',
+        heightCm: 315.0,
+        slabHeightCm: null
+      },
       furniture: [],
-      ceilings: [],
-      beams: []
+      ceilings: [
+        {
+          id: 'clg-sample-1',
+          kind: 'ch',
+          x: 0.0,
+          y: 290.71067811865476,
+          widthCm: 349.8,
+          depthCm: 60.0,
+          heightCm: 255.0,
+          label: '冷氣包管',
+          layer: 'A-CLNG'
+        }
+      ],
+      beams: [
+        {
+          id: 'bm-sample-1',
+          start: { type: 'segment', nodeId: null, segmentId: 's1', t: 0.35, x: 147.175, y: 0.0 },
+          end: { type: 'segment', nodeId: null, segmentId: 's4', t: 0.58, x: 146.911706695179, y: 350.71067811865476 },
+          bottomHeightCm: 255.0,
+          widthCm: 0,
+          offsetSide: 'center',
+          label: 'B1',
+          note: '外露大梁',
+          layer: 'S-BEAM'
+        }
+      ]
     }
   };
 }
@@ -191,6 +226,8 @@ export class MeasureStore {
     this.activeNodeId = null; // 下一條線預設自動接續的端點
     this.selectedSegmentId = null;
     this.selectedCheckLineId = null;
+    this.selectedBeamId = null;
+    this.selectedCeilingZoneId = null;
     this.history = [];
     this.future = [];
     this.listeners = new Set();
@@ -252,6 +289,8 @@ export class MeasureStore {
         ...((p.settings && p.settings.defaultWall) || {})
       }
     };
+    const baseExt = base.extensions;
+    const rawExt = p.extensions || {};
     return {
       ...base,
       ...p,
@@ -259,7 +298,17 @@ export class MeasureStore {
       nodes: Array.isArray(p.nodes) ? p.nodes : [],
       segments: Array.isArray(p.segments) ? p.segments : [],
       checkLines: Array.isArray(p.checkLines) ? p.checkLines : [],
-      extensions: { ...base.extensions, ...(p.extensions || {}) }
+      extensions: {
+        ...baseExt,
+        ...rawExt,
+        ceilingBase: {
+          ...baseExt.ceilingBase,
+          ...(rawExt.ceilingBase || {})
+        },
+        furniture: Array.isArray(rawExt.furniture) ? rawExt.furniture : [],
+        ceilings: Array.isArray(rawExt.ceilings) ? rawExt.ceilings : [],
+        beams: Array.isArray(rawExt.beams) ? rawExt.beams : []
+      }
     };
   }
 
@@ -311,6 +360,8 @@ export class MeasureStore {
     this.activeNodeId = prev.activeNodeId;
     this.selectedSegmentId = null;
     this.selectedCheckLineId = null;
+    this.selectedBeamId = null;
+    this.selectedCeilingZoneId = null;
     this.saveToStorage();
     this.notify();
     return true;
@@ -329,6 +380,8 @@ export class MeasureStore {
     this.activeNodeId = next.activeNodeId;
     this.selectedSegmentId = null;
     this.selectedCheckLineId = null;
+    this.selectedBeamId = null;
+    this.selectedCeilingZoneId = null;
     this.saveToStorage();
     this.notify();
     return true;
@@ -538,18 +591,21 @@ export class MeasureStore {
     const p = this.project;
     p.segments = p.segments.filter((s) => s.id !== segmentId);
     this.cleanupOrphanNodes();
-    // 解除綁定該線段的檢核線錨點（保留其最後座標改為 free）
+    // 解除綁定該線段的檢核線與外露梁錨點（保留其最後座標改為 free）
+    const detachSeg = (anchor) => {
+      if (anchor && anchor.segmentId === segmentId) {
+        anchor.type = 'free';
+        anchor.segmentId = null;
+        anchor.t = null;
+      }
+    };
     for (const cl of p.checkLines) {
-      if (cl.start.segmentId === segmentId) {
-        cl.start.type = 'free';
-        cl.start.segmentId = null;
-        cl.start.t = null;
-      }
-      if (cl.end.segmentId === segmentId) {
-        cl.end.type = 'free';
-        cl.end.segmentId = null;
-        cl.end.t = null;
-      }
+      detachSeg(cl.start);
+      detachSeg(cl.end);
+    }
+    for (const bm of p.extensions.beams || []) {
+      detachSeg(bm.start);
+      detachSeg(bm.end);
     }
     this.restoreActiveNode();
     this.selectedSegmentId = null;
@@ -564,16 +620,20 @@ export class MeasureStore {
       used.add(s.startNodeId);
       used.add(s.endNodeId);
     }
-    // 解除綁定已刪除節點的檢核線
+    // 解除綁定已刪除節點的檢核線與外露梁
+    const detachNode = (anchor) => {
+      if (anchor && anchor.nodeId && !used.has(anchor.nodeId)) {
+        anchor.type = 'free';
+        anchor.nodeId = null;
+      }
+    };
     for (const cl of p.checkLines) {
-      if (cl.start.nodeId && !used.has(cl.start.nodeId)) {
-        cl.start.type = 'free';
-        cl.start.nodeId = null;
-      }
-      if (cl.end.nodeId && !used.has(cl.end.nodeId)) {
-        cl.end.type = 'free';
-        cl.end.nodeId = null;
-      }
+      detachNode(cl.start);
+      detachNode(cl.end);
+    }
+    for (const bm of p.extensions.beams || []) {
+      detachNode(bm.start);
+      detachNode(bm.end);
     }
     p.nodes = p.nodes.filter((n) => used.has(n.id));
   }
@@ -626,6 +686,120 @@ export class MeasureStore {
     this.notify();
   }
 
+  // ==================== 天花／樓板高程（SH / CH）與局部落差區 ====================
+
+  setCeilingBase({ mode, heightCm, slabHeightCm = null }) {
+    this.pushHistory();
+    const p = this.project;
+    p.extensions.ceilingBase = {
+      mode: mode === 'ch' ? 'ch' : 'sh',
+      heightCm: Number.isFinite(heightCm) && heightCm > 0 ? round1(heightCm) : null,
+      slabHeightCm: mode === 'ch' && Number.isFinite(slabHeightCm) && slabHeightCm > 0 ? round1(slabHeightCm) : null
+    };
+    this.saveToStorage();
+    this.notify();
+  }
+
+  addCeilingZone({ kind = 'ch', x, y, widthCm, depthCm, heightCm, label = '' }) {
+    this.pushHistory();
+    const p = this.project;
+    const list = p.extensions.ceilings;
+    const zone = {
+      id: makeId('clg'),
+      kind: kind === 'sh' ? 'sh' : 'ch',
+      x: round1(x),
+      y: round1(y),
+      widthCm: Math.max(5, round1(widthCm)),
+      depthCm: Math.max(5, round1(depthCm)),
+      heightCm: round1(heightCm),
+      label: label.trim() || `落差-${list.length + 1}`,
+      layer: 'A-CLNG'
+    };
+    list.push(zone);
+    this.selectedCeilingZoneId = zone.id;
+    this.saveToStorage();
+    this.notify();
+    return zone;
+  }
+
+  updateCeilingZone(zoneId, patch) {
+    this.pushHistory();
+    const p = this.project;
+    const z = (p.extensions.ceilings || []).find((c) => c.id === zoneId);
+    if (!z) return false;
+    if (patch.kind === 'ch' || patch.kind === 'sh') z.kind = patch.kind;
+    if (Number.isFinite(patch.heightCm) && patch.heightCm > 0) z.heightCm = round1(patch.heightCm);
+    if (Number.isFinite(patch.widthCm) && patch.widthCm >= 5) z.widthCm = round1(patch.widthCm);
+    if (Number.isFinite(patch.depthCm) && patch.depthCm >= 5) z.depthCm = round1(patch.depthCm);
+    if (typeof patch.label === 'string' && patch.label.trim()) z.label = patch.label.trim();
+    this.saveToStorage();
+    this.notify();
+    return true;
+  }
+
+  deleteCeilingZone(zoneId) {
+    this.pushHistory();
+    const p = this.project;
+    p.extensions.ceilings = (p.extensions.ceilings || []).filter((c) => c.id !== zoneId);
+    if (this.selectedCeilingZoneId === zoneId) this.selectedCeilingZoneId = null;
+    this.saveToStorage();
+    this.notify();
+  }
+
+  // ==================== 外露梁（地板到梁底淨高） ====================
+
+  addBeam({ start, end, bottomHeightCm, widthCm = 0, offsetSide = 'center', label = '', note = '' }) {
+    this.pushHistory();
+    const p = this.project;
+    const list = p.extensions.beams;
+    const bm = {
+      id: makeId('bm'),
+      start: { ...start },
+      end: { ...end },
+      bottomHeightCm: round1(bottomHeightCm),
+      widthCm: Number.isFinite(widthCm) && widthCm > 0 ? round1(widthCm) : 0,
+      offsetSide: offsetSide || 'center',
+      label: label.trim() || `B${list.length + 1}`,
+      note: note.trim(),
+      layer: 'S-BEAM'
+    };
+    list.push(bm);
+    syncBeams(p);
+    this.selectedBeamId = bm.id;
+    this.saveToStorage();
+    this.notify();
+    return bm;
+  }
+
+  updateBeam(beamId, patch) {
+    this.pushHistory();
+    const p = this.project;
+    const bm = (p.extensions.beams || []).find((b) => b.id === beamId);
+    if (!bm) return false;
+    if (Number.isFinite(patch.bottomHeightCm) && patch.bottomHeightCm > 0) {
+      bm.bottomHeightCm = round1(patch.bottomHeightCm);
+    }
+    if (Number.isFinite(patch.widthCm)) {
+      bm.widthCm = patch.widthCm > 0 ? round1(patch.widthCm) : 0;
+    }
+    if (patch.offsetSide) bm.offsetSide = patch.offsetSide;
+    if (typeof patch.label === 'string' && patch.label.trim()) bm.label = patch.label.trim();
+    if (typeof patch.note === 'string') bm.note = patch.note.trim();
+    syncBeams(p);
+    this.saveToStorage();
+    this.notify();
+    return true;
+  }
+
+  deleteBeam(beamId) {
+    this.pushHistory();
+    const p = this.project;
+    p.extensions.beams = (p.extensions.beams || []).filter((b) => b.id !== beamId);
+    if (this.selectedBeamId === beamId) this.selectedBeamId = null;
+    this.saveToStorage();
+    this.notify();
+  }
+
   // 專案管理
   createNewProject(name) {
     const p = createEmptyProject(name || `空間 ${this.projects.length + 1}`);
@@ -657,6 +831,8 @@ export class MeasureStore {
     this.future = [];
     this.selectedSegmentId = null;
     this.selectedCheckLineId = null;
+    this.selectedBeamId = null;
+    this.selectedCeilingZoneId = null;
     this.restoreActiveNode();
     this.saveToStorage();
     this.notify();
@@ -692,9 +868,14 @@ export class MeasureStore {
     p.nodes = [];
     p.segments = [];
     p.checkLines = [];
+    p.extensions.ceilings = [];
+    p.extensions.beams = [];
+    p.extensions.ceilingBase = { mode: 'sh', heightCm: null, slabHeightCm: null };
     this.activeNodeId = null;
     this.selectedSegmentId = null;
     this.selectedCheckLineId = null;
+    this.selectedBeamId = null;
+    this.selectedCeilingZoneId = null;
     this.saveToStorage();
     this.notify();
   }

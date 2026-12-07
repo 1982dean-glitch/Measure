@@ -265,9 +265,9 @@ input {
 /* 底部工具列 */
 .bottom-bar {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 6px;
-  padding: 8px 10px calc(8px + var(--safe-bottom));
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+  padding: 8px 8px calc(8px + var(--safe-bottom));
   background: rgba(13, 19, 26, 0.96);
   border-top: 1px solid var(--border);
   z-index: 20;
@@ -319,6 +319,11 @@ input {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+.badge.beam-badge {
+  background: #60a5fa;
+  color: #082f49;
 }
 
 /* 彈出表單與大鍵盤 */
@@ -525,6 +530,12 @@ input {
   color: var(--danger);
   border-color: rgba(248, 113, 113, 0.45);
   background: rgba(248, 113, 113, 0.1);
+}
+
+.secondary-full-btn.accent-outline-btn {
+  color: #f5d0fe;
+  border-color: rgba(232, 121, 249, 0.55);
+  background: rgba(232, 121, 249, 0.12);
 }
 
 /* 門窗開口控制樣式 */

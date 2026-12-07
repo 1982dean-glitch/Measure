@@ -8,6 +8,7 @@ import {
   evaluateCheckLine,
   computeWallGeometries,
   computeOpeningGeometries,
+  computeBeamGeometries,
   computeProjectBounds
 } from './geometry.js';
 
@@ -116,6 +117,8 @@ export function generateDxf(project) {
     { name: 'A-WALL-MEAS', color: 7, ltype: 'CONTINUOUS' },
     { name: 'A-WALL', color: 1, ltype: 'CONTINUOUS' },
     { name: 'A-DOOR-WIN', color: 3, ltype: 'CONTINUOUS' },
+    { name: 'A-CLNG', color: 6, ltype: 'DASHED' },
+    { name: 'S-BEAM', color: 5, ltype: 'DASHED' },
     { name: 'A-DIM', color: 2, ltype: 'CONTINUOUS' },
     { name: 'A-CHECK', color: 4, ltype: 'DASHED' },
     { name: 'A-NOTE', color: 8, ltype: 'CONTINUOUS' }
@@ -259,6 +262,107 @@ export function generateDxf(project) {
     out += pair(30, '0.000000');
     out += pair(40, fmtCoord(textHeight * 0.85));
     out += pair(1, tag);
+    out += pair(50, fmtCoord(placement.deg));
+    out += pair(72, 1);
+    out += pair(73, 2);
+    out += pair(11, fmtCoord(placement.x));
+    out += pair(21, fmtCoord(placement.y));
+    out += pair(31, '0.000000');
+  });
+
+  // 3. 空間天花／樓板高程（A-CLNG：全室 SH/CH 基準高程＋局部落差矩形區）
+  const cBase = project.extensions && project.extensions.ceilingBase;
+  if (cBase && Number.isFinite(cBase.heightCm) && cBase.heightCm > 0) {
+    const cx = (bounds.minX + bounds.maxX) / 2;
+    const cy = (bounds.minY + bounds.maxY) / 2;
+    const code = cBase.mode === 'ch' ? 'CH' : 'SH';
+    let baseText = `${code}:+${formatCm(cBase.heightCm)}`;
+    if (cBase.mode === 'ch' && Number.isFinite(cBase.slabHeightCm) && cBase.slabHeightCm > 0) {
+      baseText += ` SH:+${formatCm(cBase.slabHeightCm)}`;
+    }
+    out += pair(0, 'TEXT');
+    out += pair(8, 'A-CLNG');
+    out += pair(10, fmtCoord(cx));
+    out += pair(20, fmtCoord(cy));
+    out += pair(30, '0.000000');
+    out += pair(40, fmtCoord(textHeight * 1.05));
+    out += pair(1, baseText);
+    out += pair(50, '0.000000');
+    out += pair(72, 1);
+    out += pair(73, 2);
+    out += pair(11, fmtCoord(cx));
+    out += pair(21, fmtCoord(cy));
+    out += pair(31, '0.000000');
+  }
+
+  const ceilingZones = (project.extensions && project.extensions.ceilings) || [];
+  ceilingZones.forEach((z, idx) => {
+    const x1 = z.x;
+    const y1 = z.y;
+    const x2 = z.x + z.widthCm;
+    const y2 = z.y + z.depthCm;
+    const edges = [
+      [{ x: x1, y: y1 }, { x: x2, y: y1 }],
+      [{ x: x2, y: y1 }, { x: x2, y: y2 }],
+      [{ x: x2, y: y2 }, { x: x1, y: y2 }],
+      [{ x: x1, y: y2 }, { x: x1, y: y1 }]
+    ];
+    for (const [a, b] of edges) {
+      out += pair(0, 'LINE');
+      out += pair(8, 'A-CLNG');
+      out += pair(6, 'DASHED');
+      out += pair(10, fmtCoord(a.x));
+      out += pair(20, fmtCoord(a.y));
+      out += pair(30, '0.000000');
+      out += pair(11, fmtCoord(b.x));
+      out += pair(21, fmtCoord(b.y));
+      out += pair(31, '0.000000');
+    }
+
+    const zcx = (x1 + x2) / 2;
+    const zcy = (y1 + y2) / 2;
+    const code = z.kind === 'sh' ? 'SH' : 'CH';
+    out += pair(0, 'TEXT');
+    out += pair(8, 'A-CLNG');
+    out += pair(10, fmtCoord(zcx));
+    out += pair(20, fmtCoord(zcy));
+    out += pair(30, '0.000000');
+    out += pair(40, fmtCoord(textHeight * 0.85));
+    out += pair(1, `CLG-${idx + 1} ${code}:+${formatCm(z.heightCm)}`);
+    out += pair(50, '0.000000');
+    out += pair(72, 1);
+    out += pair(73, 2);
+    out += pair(11, fmtCoord(zcx));
+    out += pair(21, fmtCoord(zcy));
+    out += pair(31, '0.000000');
+  });
+
+  // 4. 外露梁（S-BEAM：頭頂虛線＋梁底淨高 BH 與自動換算梁深 D）
+  const beamGeoms = computeBeamGeometries(project, nodeMap);
+  beamGeoms.forEach((bg, idx) => {
+    for (const [a, b] of bg.lines) {
+      out += pair(0, 'LINE');
+      out += pair(8, 'S-BEAM');
+      out += pair(6, 'DASHED');
+      out += pair(10, fmtCoord(a.x));
+      out += pair(20, fmtCoord(a.y));
+      out += pair(30, '0.000000');
+      out += pair(11, fmtCoord(b.x));
+      out += pair(21, fmtCoord(b.y));
+      out += pair(31, '0.000000');
+    }
+
+    const depthPart = bg.depthCm !== null ? ` D:${formatCm(bg.depthCm)}` : '';
+    const wPart = bg.widthCm > 0 ? ` W:${formatCm(bg.widthCm)}` : '';
+    const bmText = `BM-${idx + 1} BH:${formatCm(bg.bottomHeightCm)}${depthPart}${wPart}`;
+    const placement = computeTextPlacement(bg.p1, bg.p2, textOffset * 0.85);
+    out += pair(0, 'TEXT');
+    out += pair(8, 'S-BEAM');
+    out += pair(10, fmtCoord(placement.x));
+    out += pair(20, fmtCoord(placement.y));
+    out += pair(30, '0.000000');
+    out += pair(40, fmtCoord(textHeight * 0.85));
+    out += pair(1, bmText);
     out += pair(50, fmtCoord(placement.deg));
     out += pair(72, 1);
     out += pair(73, 2);

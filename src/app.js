@@ -7,7 +7,9 @@ import {
   formatCm,
   formatSignedCm,
   evaluateCheckLine,
-  syncCheckLines
+  syncCheckLines,
+  syncBeams,
+  getSlabHeightCm
 } from './geometry.js';
 import { MeasureStore } from './state.js';
 import { MeasureCanvas } from './canvas.js';
@@ -63,6 +65,7 @@ class MeasureApp {
       toastBanner: document.getElementById('toastBanner'),
       btnAngleSnap: document.getElementById('btnAngleSnap'),
       btnWallDefault: document.getElementById('btnWallDefault'),
+      btnCeilingBase: document.getElementById('btnCeilingBase'),
       btnDisconnect: document.getElementById('btnDisconnect'),
       btnToggleChecks: document.getElementById('btnToggleChecks'),
       scaleLabel: document.getElementById('scaleLabel'),
@@ -71,9 +74,11 @@ class MeasureApp {
       btnZoomOut: document.getElementById('btnZoomOut'),
       modeDraw: document.getElementById('modeDraw'),
       modeCheck: document.getElementById('modeCheck'),
+      modeBeam: document.getElementById('modeBeam'),
       modePan: document.getElementById('modePan'),
       btnCheckList: document.getElementById('btnCheckList'),
       checkCountBadge: document.getElementById('checkCountBadge'),
+      beamCountBadge: document.getElementById('beamCountBadge'),
 
       // 鍵盤彈窗
       keypadModal: document.getElementById('keypadModal'),
@@ -123,6 +128,29 @@ class MeasureApp {
       checkComputedVal: document.getElementById('checkComputedVal'),
       checkDiffVal: document.getElementById('checkDiffVal'),
       checkLabelInput: document.getElementById('checkLabelInput'),
+      beamMetaBox: document.getElementById('beamMetaBox'),
+      beamSlabRefVal: document.getElementById('beamSlabRefVal'),
+      beamDepthCalcVal: document.getElementById('beamDepthCalcVal'),
+      beamSideGroup: document.getElementById('beamSideGroup'),
+      beamWidthPresetGroup: document.getElementById('beamWidthPresetGroup'),
+      beamWidthCustomInput: document.getElementById('beamWidthCustomInput'),
+      beamLabelInput: document.getElementById('beamLabelInput'),
+      ceilingZoneMetaBox: document.getElementById('ceilingZoneMetaBox'),
+      zoneKindGroup: document.getElementById('zoneKindGroup'),
+      zoneWidthInput: document.getElementById('zoneWidthInput'),
+      zoneDepthInput: document.getElementById('zoneDepthInput'),
+      zoneLabelInput: document.getElementById('zoneLabelInput'),
+      ceilingBaseModal: document.getElementById('ceilingBaseModal'),
+      btnCloseCeilingBase: document.getElementById('btnCloseCeilingBase'),
+      ceilingBaseModeGroup: document.getElementById('ceilingBaseModeGroup'),
+      ceilingBaseMainLabel: document.getElementById('ceilingBaseMainLabel'),
+      ceilingBaseHeightInput: document.getElementById('ceilingBaseHeightInput'),
+      ceilingBaseSlabField: document.getElementById('ceilingBaseSlabField'),
+      ceilingBaseSlabInput: document.getElementById('ceilingBaseSlabInput'),
+      ceilingHeightPresets: document.getElementById('ceilingHeightPresets'),
+      btnSaveCeilingBase: document.getElementById('btnSaveCeilingBase'),
+      btnStartCeilingZone: document.getElementById('btnStartCeilingZone'),
+      ceilingZoneList: document.getElementById('ceilingZoneList'),
       noteRow: document.getElementById('noteRow'),
       itemNoteInput: document.getElementById('itemNoteInput'),
       btnVoiceStart: document.getElementById('btnVoiceStart'),
@@ -176,6 +204,18 @@ class MeasureApp {
       },
       onSelectCheckLine: (cl) => {
         this.openKeypadForEditCheckLine(cl);
+      },
+      onFinishDrawBeam: (draft) => {
+        this.openKeypadForNewBeam(draft);
+      },
+      onSelectBeam: (bm) => {
+        this.openKeypadForEditBeam(bm);
+      },
+      onFinishDrawCeilingZone: (rect) => {
+        this.openKeypadForNewCeilingZone(rect);
+      },
+      onSelectCeilingZone: (zone) => {
+        this.openKeypadForEditCeilingZone(zone);
       }
     });
   }
@@ -232,6 +272,11 @@ class MeasureApp {
       }
       if (!this.el.wallDefaultModal.classList.contains('hidden')) {
         this.el.wallDefaultModal.classList.add('hidden');
+        if (depth === 0) this.pushBackGuard();
+        return;
+      }
+      if (!this.el.ceilingBaseModal.classList.contains('hidden')) {
+        this.el.ceilingBaseModal.classList.add('hidden');
         if (depth === 0) this.pushBackGuard();
         return;
       }
@@ -292,6 +337,63 @@ class MeasureApp {
     });
 
     this.el.btnWallDefault.addEventListener('click', () => this.openWallDefaultModal());
+    this.el.btnCeilingBase.addEventListener('click', () => this.openCeilingBaseModal());
+
+    // 空間高程 (SH / CH) 與局部落差區彈窗事件
+    this.el.btnCloseCeilingBase.addEventListener('click', () => this.el.ceilingBaseModal.classList.add('hidden'));
+    this.el.ceilingBaseModal.addEventListener('click', (e) => {
+      if (e.target === this.el.ceilingBaseModal) this.el.ceilingBaseModal.classList.add('hidden');
+    });
+    this.el.ceilingBaseModeGroup.querySelectorAll('.seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.ceilingBaseDraft.mode = btn.dataset.mode;
+        this.renderCeilingBaseModalUi();
+      });
+    });
+    this.el.ceilingHeightPresets.querySelectorAll('.wall-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.el.ceilingBaseHeightInput.value = btn.dataset.h;
+        this.syncCeilingPresetHighlight();
+      });
+    });
+    this.el.ceilingBaseHeightInput.addEventListener('input', () => this.syncCeilingPresetHighlight());
+    this.el.btnSaveCeilingBase.addEventListener('click', () => this.saveCeilingBaseModal());
+    this.el.btnStartCeilingZone.addEventListener('click', () => {
+      this.el.ceilingBaseModal.classList.add('hidden');
+      this.setMode('ceiling_zone');
+      this.showToast('在畫布上對角拖曳拉出局部落差矩形框');
+    });
+
+    // 外露梁寬度與對齊晶片事件
+    this.el.beamWidthPresetGroup.querySelectorAll('.wall-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!this.beamDraftMeta) return;
+        this.beamDraftMeta.widthCm = parseFloat(btn.dataset.bw);
+        this.renderBeamDraftUi();
+      });
+    });
+    this.el.beamWidthCustomInput.addEventListener('input', () => {
+      if (!this.beamDraftMeta) return;
+      const v = parseFloat(this.el.beamWidthCustomInput.value);
+      this.beamDraftMeta.widthCm = Number.isFinite(v) && v >= 0 ? Math.min(200, v) : 0;
+      this.renderBeamDraftUi(true);
+    });
+    this.el.beamSideGroup.querySelectorAll('.side-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!this.beamDraftMeta) return;
+        this.beamDraftMeta.offsetSide = btn.dataset.side;
+        this.renderBeamDraftUi();
+      });
+    });
+
+    // 局部落差類型切換
+    this.el.zoneKindGroup.querySelectorAll('.seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!this.zoneDraftMeta) return;
+        this.zoneDraftMeta.kind = btn.dataset.kind;
+        this.renderZoneKindUi();
+      });
+    });
 
     // 全域牆厚彈窗事件
     this.el.btnCloseWallModal.addEventListener('click', () => this.el.wallDefaultModal.classList.add('hidden'));
@@ -440,6 +542,7 @@ class MeasureApp {
     // 底部模式切換
     this.el.modeDraw.addEventListener('click', () => this.setMode('draw'));
     this.el.modeCheck.addEventListener('click', () => this.setMode('check'));
+    this.el.modeBeam.addEventListener('click', () => this.setMode('beam'));
     this.el.modePan.addEventListener('click', () => this.setMode('pan'));
     this.el.btnCheckList.addEventListener('click', () => this.openCheckListModal());
 
@@ -557,6 +660,7 @@ class MeasureApp {
     this.el.btnExportJson.addEventListener('click', () => {
       const p = this.store.project;
       syncCheckLines(p);
+      syncBeams(p);
       const fname = buildExportFilename(p.name, 'json');
       downloadTextFile(fname, JSON.stringify(p, null, 2), 'application/json;charset=utf-8');
       this.showToast(`已匯出備份：${fname}`);
@@ -635,8 +739,24 @@ class MeasureApp {
     this.el.checkCountBadge.textContent = String(checkCount);
     this.el.checkCountBadge.classList.toggle('hidden', checkCount === 0);
 
+    const beams = (p.extensions && p.extensions.beams) || [];
+    this.el.beamCountBadge.textContent = String(beams.length);
+    this.el.beamCountBadge.classList.toggle('hidden', beams.length === 0);
+
+    const cBase = p.extensions && p.extensions.ceilingBase;
+    if (cBase && Number.isFinite(cBase.heightCm) && cBase.heightCm > 0) {
+      const code = cBase.mode === 'ch' ? 'CH' : 'SH';
+      const valStr = Number.isInteger(cBase.heightCm) ? String(cBase.heightCm) : formatCm(cBase.heightCm);
+      this.el.btnCeilingBase.textContent = `${code} ${valStr}`;
+      this.el.btnCeilingBase.classList.add('active');
+    } else {
+      this.el.btnCeilingBase.textContent = '高程 未設';
+      this.el.btnCeilingBase.classList.remove('active');
+    }
+
     this.el.modeDraw.classList.toggle('active', this.mode === 'draw');
     this.el.modeCheck.classList.toggle('active', this.mode === 'check');
+    this.el.modeBeam.classList.toggle('active', this.mode === 'beam');
     this.el.modePan.classList.toggle('active', this.mode === 'pan');
 
     if (this.mode === 'draw') {
@@ -645,8 +765,12 @@ class MeasureApp {
       this.el.modeBadge.textContent = `畫牆線 · ${connHint} · ${angHint} · cm (0.0)`;
     } else if (this.mode === 'check') {
       this.el.modeBadge.textContent = '十字/對角檢核 · 拖曳兩端點或對牆輸入實測值';
+    } else if (this.mode === 'beam') {
+      this.el.modeBadge.textContent = '外露梁 · 拖曳梁線走向，輸入「地板→梁底」淨高';
+    } else if (this.mode === 'ceiling_zone') {
+      this.el.modeBadge.textContent = '局部天花落差 · 對角拖曳拉出矩形框並填入高度';
     } else {
-      this.el.modeBadge.textContent = '平移檢視 · 拖曳移動畫布 · 點線段可改尺寸';
+      this.el.modeBadge.textContent = '平移檢視 · 拖曳移動畫布 · 點物件可修改';
     }
 
     this.canvasCtrl.render();
@@ -673,6 +797,8 @@ class MeasureApp {
     this.el.keypadSubtitle.textContent = `角度 ${Math.round(draft.angleDeg)}° · 手繪約 ${formatCm(draft.approxLengthCm)} cm${snapHint}`;
     this.el.resizeModeBox.classList.add('hidden');
     this.el.checkMetaBox.classList.add('hidden');
+    this.el.beamMetaBox.classList.add('hidden');
+    this.el.ceilingZoneMetaBox.classList.add('hidden');
     this.el.noteRow.classList.add('hidden');
     this.el.btnKeypadDelete.classList.add('hidden');
     this.el.btnKeypadZeroPad.classList.remove('hidden');
@@ -699,6 +825,8 @@ class MeasureApp {
     this.el.keypadSubtitle.textContent = `目前長度 ${formatCm(seg.length)} cm · 角度 ${Math.round(seg.angleDeg)}°${wallDesc}`;
     this.el.resizeModeBox.classList.remove('hidden');
     this.el.checkMetaBox.classList.add('hidden');
+    this.el.beamMetaBox.classList.add('hidden');
+    this.el.ceilingZoneMetaBox.classList.add('hidden');
     this.el.noteRow.classList.remove('hidden');
     this.el.itemNoteInput.value = seg.note || '';
     this.el.btnKeypadDelete.classList.remove('hidden');
@@ -711,6 +839,211 @@ class MeasureApp {
     this.el.keypadModal.classList.remove('hidden');
     if (this.pushBackGuard) this.pushBackGuard();
     this.prepareVoiceOnOpen(false);
+  }
+
+  // ==================== 空間高程 (SH / CH)、局部落差矩形與外露梁 ====================
+
+  openCeilingBaseModal() {
+    const p = this.store.project;
+    const base = (p.extensions && p.extensions.ceilingBase) || { mode: 'sh', heightCm: null, slabHeightCm: null };
+    this.ceilingBaseDraft = {
+      mode: base.mode === 'ch' ? 'ch' : 'sh'
+    };
+    this.el.ceilingBaseHeightInput.value = Number.isFinite(base.heightCm) && base.heightCm > 0 ? String(base.heightCm) : '';
+    this.el.ceilingBaseSlabInput.value = Number.isFinite(base.slabHeightCm) && base.slabHeightCm > 0 ? String(base.slabHeightCm) : '';
+    this.renderCeilingBaseModalUi();
+    this.renderCeilingZoneChips();
+    this.el.ceilingBaseModal.classList.remove('hidden');
+    if (this.pushBackGuard) this.pushBackGuard();
+  }
+
+  renderCeilingBaseModalUi() {
+    const isCh = this.ceilingBaseDraft.mode === 'ch';
+    this.el.ceilingBaseModeGroup.querySelectorAll('.seg-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.mode === this.ceilingBaseDraft.mode);
+    });
+    this.el.ceilingBaseMainLabel.textContent = isCh ? '天花淨高 CH (cm)' : '樓板淨高 SH (cm)';
+    this.el.ceilingBaseSlabField.classList.toggle('hidden', !isCh);
+    this.syncCeilingPresetHighlight();
+  }
+
+  syncCeilingPresetHighlight() {
+    const cur = parseFloat(this.el.ceilingBaseHeightInput.value);
+    this.el.ceilingHeightPresets.querySelectorAll('.wall-chip').forEach((btn) => {
+      const h = parseFloat(btn.dataset.h);
+      btn.classList.toggle('active', Number.isFinite(cur) && Math.abs(cur - h) < 0.05);
+    });
+  }
+
+  saveCeilingBaseModal() {
+    const hVal = parseFloat(this.el.ceilingBaseHeightInput.value);
+    const sVal = parseFloat(this.el.ceilingBaseSlabInput.value);
+    const heightCm = Number.isFinite(hVal) && hVal > 0 ? round1(hVal) : null;
+    const slabHeightCm = Number.isFinite(sVal) && sVal > 0 ? round1(sVal) : null;
+    this.store.setCeilingBase({
+      mode: this.ceilingBaseDraft.mode,
+      heightCm,
+      slabHeightCm
+    });
+    this.el.ceilingBaseModal.classList.add('hidden');
+    if (heightCm) {
+      const code = this.ceilingBaseDraft.mode === 'ch' ? 'CH' : 'SH';
+      this.showToast(`已儲存全室高程：${code} ${formatCm(heightCm)} cm`);
+    } else {
+      this.showToast('已清除全室高程設定');
+    }
+  }
+
+  renderCeilingZoneChips() {
+    const zones = (this.store.project.extensions && this.store.project.extensions.ceilings) || [];
+    this.el.ceilingZoneList.innerHTML = '';
+    if (zones.length === 0) {
+      this.el.ceilingZoneList.innerHTML = '<span class="opening-empty-hint">尚未建立局部高低差區域</span>';
+      return;
+    }
+    for (const z of zones) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'opening-chip kind-window';
+      const code = z.kind === 'sh' ? 'SH' : 'CH';
+      chip.textContent = `${z.label} · ${code} ${formatCm(z.heightCm)} (${formatCm(z.widthCm)}×${formatCm(z.depthCm)})`;
+      chip.addEventListener('click', () => {
+        this.el.ceilingBaseModal.classList.add('hidden');
+        this.openKeypadForEditCeilingZone(z);
+      });
+      this.el.ceilingZoneList.appendChild(chip);
+    }
+  }
+
+  openKeypadForNewBeam(draft) {
+    const nextIdx = ((this.store.project.extensions && this.store.project.extensions.beams) || []).length + 1;
+    this.keypadCtx = { kind: 'new-beam', draft };
+    this.keypadBuffer = '';
+    this.keypadFreshReplace = false;
+    this.beamDraftMeta = { widthCm: 0, offsetSide: 'center' };
+
+    this.el.keypadTitle.textContent = '輸入外露梁底淨高';
+    this.el.keypadSubtitle.textContent = `地板量到梁底 (cm，精度 0.0) · 梁長約 ${formatCm(draft.lengthCm)} cm`;
+    this.el.resizeModeBox.classList.add('hidden');
+    this.el.checkMetaBox.classList.add('hidden');
+    this.el.beamMetaBox.classList.remove('hidden');
+    this.el.ceilingZoneMetaBox.classList.add('hidden');
+    this.el.noteRow.classList.remove('hidden');
+    this.el.beamLabelInput.value = `B${nextIdx}`;
+    this.el.itemNoteInput.value = '';
+    this.el.btnKeypadDelete.classList.add('hidden');
+    this.el.btnKeypadZeroPad.classList.remove('hidden');
+
+    this.renderBeamDraftUi();
+    this.renderKeypadValue();
+    this.el.keypadModal.classList.remove('hidden');
+    if (this.pushBackGuard) this.pushBackGuard();
+    this.prepareVoiceOnOpen(true);
+  }
+
+  openKeypadForEditBeam(bm) {
+    this.keypadCtx = { kind: 'edit-beam', beamId: bm.id };
+    this.keypadBuffer = formatCm(bm.bottomHeightCm);
+    this.keypadFreshReplace = true;
+    this.beamDraftMeta = {
+      widthCm: Number.isFinite(bm.widthCm) ? bm.widthCm : 0,
+      offsetSide: bm.offsetSide || 'center'
+    };
+
+    this.el.keypadTitle.textContent = '編輯外露梁';
+    this.el.keypadSubtitle.textContent = `修改地板到梁底淨高 (cm) 或選填梁寬`;
+    this.el.resizeModeBox.classList.add('hidden');
+    this.el.checkMetaBox.classList.add('hidden');
+    this.el.beamMetaBox.classList.remove('hidden');
+    this.el.ceilingZoneMetaBox.classList.add('hidden');
+    this.el.noteRow.classList.remove('hidden');
+    this.el.beamLabelInput.value = bm.label || '';
+    this.el.itemNoteInput.value = bm.note || '';
+    this.el.btnKeypadDelete.classList.remove('hidden');
+    this.el.btnKeypadZeroPad.classList.add('hidden');
+
+    this.renderBeamDraftUi();
+    this.renderKeypadValue();
+    this.el.keypadModal.classList.remove('hidden');
+    if (this.pushBackGuard) this.pushBackGuard();
+    this.prepareVoiceOnOpen(false);
+  }
+
+  renderBeamDraftUi(skipInputSync = false) {
+    if (!this.beamDraftMeta) return;
+    const { widthCm, offsetSide } = this.beamDraftMeta;
+    this.el.beamWidthPresetGroup.querySelectorAll('.wall-chip').forEach((btn) => {
+      const v = parseFloat(btn.dataset.bw);
+      btn.classList.toggle('active', Math.abs(v - widthCm) < 0.05);
+    });
+    if (!skipInputSync) {
+      const isPreset = [0, 30, 40, 50].some((p) => Math.abs(p - widthCm) < 0.05);
+      this.el.beamWidthCustomInput.value = !isPreset && widthCm > 0 ? String(round1(widthCm)) : '';
+    }
+    this.el.beamSideGroup.classList.toggle('disabled', widthCm <= 0);
+    this.el.beamSideGroup.querySelectorAll('.side-chip').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.side === offsetSide);
+    });
+  }
+
+  openKeypadForNewCeilingZone(rect) {
+    const nextIdx = ((this.store.project.extensions && this.store.project.extensions.ceilings) || []).length + 1;
+    this.keypadCtx = { kind: 'new-zone', rect };
+    this.keypadBuffer = '';
+    this.keypadFreshReplace = false;
+    this.zoneDraftMeta = { kind: 'ch' };
+
+    this.el.keypadTitle.textContent = '輸入局部落差高度';
+    this.el.keypadSubtitle.textContent = `框選範圍 ${formatCm(rect.widthCm)} × ${formatCm(rect.depthCm)} cm（可於下方微調）`;
+    this.el.resizeModeBox.classList.add('hidden');
+    this.el.checkMetaBox.classList.add('hidden');
+    this.el.beamMetaBox.classList.add('hidden');
+    this.el.ceilingZoneMetaBox.classList.remove('hidden');
+    this.el.noteRow.classList.add('hidden');
+    this.el.zoneWidthInput.value = String(round1(rect.widthCm));
+    this.el.zoneDepthInput.value = String(round1(rect.depthCm));
+    this.el.zoneLabelInput.value = `落差-${nextIdx}`;
+    this.el.btnKeypadDelete.classList.add('hidden');
+    this.el.btnKeypadZeroPad.classList.remove('hidden');
+
+    this.renderZoneKindUi();
+    this.renderKeypadValue();
+    this.el.keypadModal.classList.remove('hidden');
+    if (this.pushBackGuard) this.pushBackGuard();
+    this.prepareVoiceOnOpen(true);
+  }
+
+  openKeypadForEditCeilingZone(zone) {
+    this.keypadCtx = { kind: 'edit-zone', zoneId: zone.id };
+    this.keypadBuffer = formatCm(zone.heightCm);
+    this.keypadFreshReplace = true;
+    this.zoneDraftMeta = { kind: zone.kind === 'sh' ? 'sh' : 'ch' };
+
+    this.el.keypadTitle.textContent = '編輯局部天花落差';
+    this.el.keypadSubtitle.textContent = `修改該區高度、尺寸或標籤`;
+    this.el.resizeModeBox.classList.add('hidden');
+    this.el.checkMetaBox.classList.add('hidden');
+    this.el.beamMetaBox.classList.add('hidden');
+    this.el.ceilingZoneMetaBox.classList.remove('hidden');
+    this.el.noteRow.classList.add('hidden');
+    this.el.zoneWidthInput.value = String(round1(zone.widthCm));
+    this.el.zoneDepthInput.value = String(round1(zone.depthCm));
+    this.el.zoneLabelInput.value = zone.label || '';
+    this.el.btnKeypadDelete.classList.remove('hidden');
+    this.el.btnKeypadZeroPad.classList.add('hidden');
+
+    this.renderZoneKindUi();
+    this.renderKeypadValue();
+    this.el.keypadModal.classList.remove('hidden');
+    if (this.pushBackGuard) this.pushBackGuard();
+    this.prepareVoiceOnOpen(false);
+  }
+
+  renderZoneKindUi() {
+    if (!this.zoneDraftMeta) return;
+    this.el.zoneKindGroup.querySelectorAll('.seg-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.kind === this.zoneDraftMeta.kind);
+    });
   }
 
   // ==================== 方式 A：門窗開口操作 ====================
@@ -946,6 +1279,8 @@ class MeasureApp {
     this.el.keypadSubtitle.textContent = '請輸入現場實測淨距（cm，精度 0.0），即時比對圖面誤差';
     this.el.resizeModeBox.classList.add('hidden');
     this.el.checkMetaBox.classList.remove('hidden');
+    this.el.beamMetaBox.classList.add('hidden');
+    this.el.ceilingZoneMetaBox.classList.add('hidden');
     this.el.noteRow.classList.remove('hidden');
     this.el.checkLabelInput.value = autoLabel;
     this.el.itemNoteInput.value = '';
@@ -972,6 +1307,8 @@ class MeasureApp {
     this.el.keypadSubtitle.textContent = '修改現場實測尺寸或標籤，即時重新比對圖面距離';
     this.el.resizeModeBox.classList.add('hidden');
     this.el.checkMetaBox.classList.remove('hidden');
+    this.el.beamMetaBox.classList.add('hidden');
+    this.el.ceilingZoneMetaBox.classList.add('hidden');
     this.el.noteRow.classList.remove('hidden');
     this.el.checkLabelInput.value = cl.label || '';
     this.el.itemNoteInput.value = cl.note || '';
@@ -982,6 +1319,211 @@ class MeasureApp {
     this.el.keypadModal.classList.remove('hidden');
     if (this.pushBackGuard) this.pushBackGuard();
     this.prepareVoiceOnOpen(false);
+  }
+
+  // ==================== 空間高程 (SH / CH)、局部落差矩形與外露梁 ====================
+
+  openCeilingBaseModal() {
+    const p = this.store.project;
+    const base = (p.extensions && p.extensions.ceilingBase) || { mode: 'sh', heightCm: null, slabHeightCm: null };
+    this.ceilingBaseDraft = {
+      mode: base.mode === 'ch' ? 'ch' : 'sh'
+    };
+    this.el.ceilingBaseHeightInput.value = Number.isFinite(base.heightCm) && base.heightCm > 0 ? String(base.heightCm) : '';
+    this.el.ceilingBaseSlabInput.value = Number.isFinite(base.slabHeightCm) && base.slabHeightCm > 0 ? String(base.slabHeightCm) : '';
+    this.renderCeilingBaseModalUi();
+    this.renderCeilingZoneChips();
+    this.el.ceilingBaseModal.classList.remove('hidden');
+    if (this.pushBackGuard) this.pushBackGuard();
+  }
+
+  renderCeilingBaseModalUi() {
+    const isCh = this.ceilingBaseDraft.mode === 'ch';
+    this.el.ceilingBaseModeGroup.querySelectorAll('.seg-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.mode === this.ceilingBaseDraft.mode);
+    });
+    this.el.ceilingBaseMainLabel.textContent = isCh ? '天花淨高 CH (cm)' : '樓板淨高 SH (cm)';
+    this.el.ceilingBaseSlabField.classList.toggle('hidden', !isCh);
+    this.syncCeilingPresetHighlight();
+  }
+
+  syncCeilingPresetHighlight() {
+    const cur = parseFloat(this.el.ceilingBaseHeightInput.value);
+    this.el.ceilingHeightPresets.querySelectorAll('.wall-chip').forEach((btn) => {
+      const h = parseFloat(btn.dataset.h);
+      btn.classList.toggle('active', Number.isFinite(cur) && Math.abs(cur - h) < 0.05);
+    });
+  }
+
+  saveCeilingBaseModal() {
+    const hVal = parseFloat(this.el.ceilingBaseHeightInput.value);
+    const sVal = parseFloat(this.el.ceilingBaseSlabInput.value);
+    const heightCm = Number.isFinite(hVal) && hVal > 0 ? round1(hVal) : null;
+    const slabHeightCm = Number.isFinite(sVal) && sVal > 0 ? round1(sVal) : null;
+    this.store.setCeilingBase({
+      mode: this.ceilingBaseDraft.mode,
+      heightCm,
+      slabHeightCm
+    });
+    this.el.ceilingBaseModal.classList.add('hidden');
+    if (heightCm) {
+      const code = this.ceilingBaseDraft.mode === 'ch' ? 'CH' : 'SH';
+      this.showToast(`已儲存全室高程：${code} ${formatCm(heightCm)} cm`);
+    } else {
+      this.showToast('已清除全室高程設定');
+    }
+  }
+
+  renderCeilingZoneChips() {
+    const zones = (this.store.project.extensions && this.store.project.extensions.ceilings) || [];
+    this.el.ceilingZoneList.innerHTML = '';
+    if (zones.length === 0) {
+      this.el.ceilingZoneList.innerHTML = '<span class="opening-empty-hint">尚未建立局部高低差區域</span>';
+      return;
+    }
+    for (const z of zones) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'opening-chip kind-window';
+      const code = z.kind === 'sh' ? 'SH' : 'CH';
+      chip.textContent = `${z.label} · ${code} ${formatCm(z.heightCm)} (${formatCm(z.widthCm)}×${formatCm(z.depthCm)})`;
+      chip.addEventListener('click', () => {
+        this.el.ceilingBaseModal.classList.add('hidden');
+        this.openKeypadForEditCeilingZone(z);
+      });
+      this.el.ceilingZoneList.appendChild(chip);
+    }
+  }
+
+  openKeypadForNewBeam(draft) {
+    const nextIdx = ((this.store.project.extensions && this.store.project.extensions.beams) || []).length + 1;
+    this.keypadCtx = { kind: 'new-beam', draft };
+    this.keypadBuffer = '';
+    this.keypadFreshReplace = false;
+    this.beamDraftMeta = { widthCm: 0, offsetSide: 'center' };
+
+    this.el.keypadTitle.textContent = '輸入外露梁底淨高';
+    this.el.keypadSubtitle.textContent = `地板量到梁底 (cm，精度 0.0) · 梁長約 ${formatCm(draft.lengthCm)} cm`;
+    this.el.resizeModeBox.classList.add('hidden');
+    this.el.checkMetaBox.classList.add('hidden');
+    this.el.beamMetaBox.classList.remove('hidden');
+    this.el.ceilingZoneMetaBox.classList.add('hidden');
+    this.el.noteRow.classList.remove('hidden');
+    this.el.beamLabelInput.value = `B${nextIdx}`;
+    this.el.itemNoteInput.value = '';
+    this.el.btnKeypadDelete.classList.add('hidden');
+    this.el.btnKeypadZeroPad.classList.remove('hidden');
+
+    this.renderBeamDraftUi();
+    this.renderKeypadValue();
+    this.el.keypadModal.classList.remove('hidden');
+    if (this.pushBackGuard) this.pushBackGuard();
+    this.prepareVoiceOnOpen(true);
+  }
+
+  openKeypadForEditBeam(bm) {
+    this.keypadCtx = { kind: 'edit-beam', beamId: bm.id };
+    this.keypadBuffer = formatCm(bm.bottomHeightCm);
+    this.keypadFreshReplace = true;
+    this.beamDraftMeta = {
+      widthCm: Number.isFinite(bm.widthCm) ? bm.widthCm : 0,
+      offsetSide: bm.offsetSide || 'center'
+    };
+
+    this.el.keypadTitle.textContent = '編輯外露梁';
+    this.el.keypadSubtitle.textContent = `修改地板到梁底淨高 (cm) 或選填梁寬`;
+    this.el.resizeModeBox.classList.add('hidden');
+    this.el.checkMetaBox.classList.add('hidden');
+    this.el.beamMetaBox.classList.remove('hidden');
+    this.el.ceilingZoneMetaBox.classList.add('hidden');
+    this.el.noteRow.classList.remove('hidden');
+    this.el.beamLabelInput.value = bm.label || '';
+    this.el.itemNoteInput.value = bm.note || '';
+    this.el.btnKeypadDelete.classList.remove('hidden');
+    this.el.btnKeypadZeroPad.classList.add('hidden');
+
+    this.renderBeamDraftUi();
+    this.renderKeypadValue();
+    this.el.keypadModal.classList.remove('hidden');
+    if (this.pushBackGuard) this.pushBackGuard();
+    this.prepareVoiceOnOpen(false);
+  }
+
+  renderBeamDraftUi(skipInputSync = false) {
+    if (!this.beamDraftMeta) return;
+    const { widthCm, offsetSide } = this.beamDraftMeta;
+    this.el.beamWidthPresetGroup.querySelectorAll('.wall-chip').forEach((btn) => {
+      const v = parseFloat(btn.dataset.bw);
+      btn.classList.toggle('active', Math.abs(v - widthCm) < 0.05);
+    });
+    if (!skipInputSync) {
+      const isPreset = [0, 30, 40, 50].some((p) => Math.abs(p - widthCm) < 0.05);
+      this.el.beamWidthCustomInput.value = !isPreset && widthCm > 0 ? String(round1(widthCm)) : '';
+    }
+    this.el.beamSideGroup.classList.toggle('disabled', widthCm <= 0);
+    this.el.beamSideGroup.querySelectorAll('.side-chip').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.side === offsetSide);
+    });
+  }
+
+  openKeypadForNewCeilingZone(rect) {
+    const nextIdx = ((this.store.project.extensions && this.store.project.extensions.ceilings) || []).length + 1;
+    this.keypadCtx = { kind: 'new-zone', rect };
+    this.keypadBuffer = '';
+    this.keypadFreshReplace = false;
+    this.zoneDraftMeta = { kind: 'ch' };
+
+    this.el.keypadTitle.textContent = '輸入局部落差高度';
+    this.el.keypadSubtitle.textContent = `框選範圍 ${formatCm(rect.widthCm)} × ${formatCm(rect.depthCm)} cm（可於下方微調）`;
+    this.el.resizeModeBox.classList.add('hidden');
+    this.el.checkMetaBox.classList.add('hidden');
+    this.el.beamMetaBox.classList.add('hidden');
+    this.el.ceilingZoneMetaBox.classList.remove('hidden');
+    this.el.noteRow.classList.add('hidden');
+    this.el.zoneWidthInput.value = String(round1(rect.widthCm));
+    this.el.zoneDepthInput.value = String(round1(rect.depthCm));
+    this.el.zoneLabelInput.value = `落差-${nextIdx}`;
+    this.el.btnKeypadDelete.classList.add('hidden');
+    this.el.btnKeypadZeroPad.classList.remove('hidden');
+
+    this.renderZoneKindUi();
+    this.renderKeypadValue();
+    this.el.keypadModal.classList.remove('hidden');
+    if (this.pushBackGuard) this.pushBackGuard();
+    this.prepareVoiceOnOpen(true);
+  }
+
+  openKeypadForEditCeilingZone(zone) {
+    this.keypadCtx = { kind: 'edit-zone', zoneId: zone.id };
+    this.keypadBuffer = formatCm(zone.heightCm);
+    this.keypadFreshReplace = true;
+    this.zoneDraftMeta = { kind: zone.kind === 'sh' ? 'sh' : 'ch' };
+
+    this.el.keypadTitle.textContent = '編輯局部天花落差';
+    this.el.keypadSubtitle.textContent = `修改該區高度、尺寸或標籤`;
+    this.el.resizeModeBox.classList.add('hidden');
+    this.el.checkMetaBox.classList.add('hidden');
+    this.el.beamMetaBox.classList.add('hidden');
+    this.el.ceilingZoneMetaBox.classList.remove('hidden');
+    this.el.noteRow.classList.add('hidden');
+    this.el.zoneWidthInput.value = String(round1(zone.widthCm));
+    this.el.zoneDepthInput.value = String(round1(zone.depthCm));
+    this.el.zoneLabelInput.value = zone.label || '';
+    this.el.btnKeypadDelete.classList.remove('hidden');
+    this.el.btnKeypadZeroPad.classList.add('hidden');
+
+    this.renderZoneKindUi();
+    this.renderKeypadValue();
+    this.el.keypadModal.classList.remove('hidden');
+    if (this.pushBackGuard) this.pushBackGuard();
+    this.prepareVoiceOnOpen(false);
+  }
+
+  renderZoneKindUi() {
+    if (!this.zoneDraftMeta) return;
+    this.el.zoneKindGroup.querySelectorAll('.seg-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.kind === this.zoneDraftMeta.kind);
+    });
   }
 
   // ==================== 雙軌語音輸入邏輯 ====================
@@ -1156,6 +1698,20 @@ class MeasureApp {
         this.el.checkDiffVal.className = '';
       }
     }
+
+    if (this.keypadCtx && (this.keypadCtx.kind === 'new-beam' || this.keypadCtx.kind === 'edit-beam')) {
+      const sh = getSlabHeightCm(this.store.project);
+      this.el.beamSlabRefVal.textContent = sh ? `${formatCm(sh)} cm` : '未設 SH';
+      const bh = parseFloat(this.keypadBuffer);
+      if (sh && Number.isFinite(bh) && bh > 0) {
+        const depth = round1(sh - bh);
+        this.el.beamDepthCalcVal.textContent = depth > 0 ? `${formatCm(depth)} cm` : '超出身高';
+        this.el.beamDepthCalcVal.className = depth > 0 ? 'diff-ok' : 'diff-bad';
+      } else {
+        this.el.beamDepthCalcVal.textContent = sh ? '--' : '設 SH 可算';
+        this.el.beamDepthCalcVal.className = '';
+      }
+    }
   }
 
   confirmKeypad() {
@@ -1239,6 +1795,74 @@ class MeasureApp {
         note
       });
       this.showToast('已更新檢核線尺寸');
+      return;
+    }
+
+    if (ctx.kind === 'new-beam') {
+      const label = this.el.beamLabelInput.value || '';
+      const note = this.el.itemNoteInput.value || '';
+      const meta = this.beamDraftMeta || { widthCm: 0, offsetSide: 'center' };
+      const bm = this.store.addBeam({
+        start: ctx.draft.start,
+        end: ctx.draft.end,
+        bottomHeightCm: rounded,
+        widthCm: meta.widthCm,
+        offsetSide: meta.offsetSide,
+        label,
+        note
+      });
+      const sh = getSlabHeightCm(this.store.project);
+      const dTxt = sh && sh > rounded ? `（梁深 ${formatCm(sh - rounded)} cm）` : '';
+      this.showToast(`已新增外露梁 ${bm.label}：梁底 ${formatCm(rounded)} cm${dTxt}`);
+      return;
+    }
+
+    if (ctx.kind === 'edit-beam') {
+      const label = this.el.beamLabelInput.value || '';
+      const note = this.el.itemNoteInput.value || '';
+      const meta = this.beamDraftMeta || { widthCm: 0, offsetSide: 'center' };
+      this.store.updateBeam(ctx.beamId, {
+        bottomHeightCm: rounded,
+        widthCm: meta.widthCm,
+        offsetSide: meta.offsetSide,
+        label,
+        note
+      });
+      this.showToast('已更新外露梁資料');
+      return;
+    }
+
+    if (ctx.kind === 'new-zone' || ctx.kind === 'edit-zone') {
+      const kind = this.zoneDraftMeta ? this.zoneDraftMeta.kind : 'ch';
+      const wIn = parseFloat(this.el.zoneWidthInput.value);
+      const dIn = parseFloat(this.el.zoneDepthInput.value);
+      const label = this.el.zoneLabelInput.value || '';
+      const code = kind === 'sh' ? 'SH' : 'CH';
+
+      if (ctx.kind === 'new-zone') {
+        const w = Number.isFinite(wIn) && wIn >= 5 ? wIn : ctx.rect.widthCm;
+        const d = Number.isFinite(dIn) && dIn >= 5 ? dIn : ctx.rect.depthCm;
+        this.store.addCeilingZone({
+          kind,
+          x: ctx.rect.x,
+          y: ctx.rect.y,
+          widthCm: w,
+          depthCm: d,
+          heightCm: rounded,
+          label
+        });
+        this.setMode('draw');
+        this.showToast(`已建立局部落差區：${code} ${formatCm(rounded)} cm`);
+      } else {
+        this.store.updateCeilingZone(ctx.zoneId, {
+          kind,
+          widthCm: Number.isFinite(wIn) && wIn >= 5 ? wIn : undefined,
+          depthCm: Number.isFinite(dIn) && dIn >= 5 ? dIn : undefined,
+          heightCm: rounded,
+          label
+        });
+        this.showToast(`已更新局部落差區：${code} ${formatCm(rounded)} cm`);
+      }
     }
   }
 
@@ -1252,6 +1876,12 @@ class MeasureApp {
     } else if (ctx.kind === 'edit-check') {
       this.store.deleteCheckLine(ctx.checkLineId);
       this.showToast('已刪除檢核線');
+    } else if (ctx.kind === 'edit-beam') {
+      this.store.deleteBeam(ctx.beamId);
+      this.showToast('已刪除外露梁');
+    } else if (ctx.kind === 'edit-zone') {
+      this.store.deleteCeilingZone(ctx.zoneId);
+      this.showToast('已刪除局部落差區');
     }
   }
 
@@ -1382,11 +2012,14 @@ class MeasureApp {
 
   exportDxf() {
     const p = this.store.project;
-    if (p.segments.length === 0 && (p.checkLines || []).length === 0) {
+    const beams = (p.extensions && p.extensions.beams) || [];
+    const ceilings = (p.extensions && p.extensions.ceilings) || [];
+    if (p.segments.length === 0 && (p.checkLines || []).length === 0 && beams.length === 0 && ceilings.length === 0) {
       this.showToast('畫布尚無可匯出的線段');
       return;
     }
     syncCheckLines(p);
+    syncBeams(p);
     const dxfContent = generateDxf(p);
     const fname = buildExportFilename(p.name, 'dxf');
     downloadTextFile(fname, dxfContent, 'application/dxf');

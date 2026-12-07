@@ -419,6 +419,7 @@ export function resizeSegmentInProject(project, segmentId, newLengthCm, mode = '
   }
 
   syncCheckLines(project);
+  syncBeams(project);
 
   return {
     ok: true,
@@ -738,7 +739,146 @@ export function computeOpeningGeometries(project, nodeMap = null) {
   return results;
 }
 
-// 計算整個圖面所有幾何物件（節點 + 牆厚外框 + 檢核線）的世界座標邊界盒
+// 取得空間已知的樓板淨高 SH（cm）：無天花直接取 heightCm，有天花則取選填的 slabHeightCm
+export function getSlabHeightCm(project) {
+  const base = project && project.extensions && project.extensions.ceilingBase;
+  if (!base) return null;
+  if (base.mode === 'sh' && Number.isFinite(base.heightCm) && base.heightCm > 0) {
+    return base.heightCm;
+  }
+  if (base.mode === 'ch' && Number.isFinite(base.slabHeightCm) && base.slabHeightCm > 0) {
+    return base.slabHeightCm;
+  }
+  return null;
+}
+
+// 同步更新所有外露梁的錨點世界座標
+export function syncBeams(project) {
+  const nodeMap = getNodeMap(project);
+  const beams = (project.extensions && project.extensions.beams) || [];
+  for (const bm of beams) {
+    const p1 = resolveAnchor(bm.start, project, nodeMap);
+    const p2 = resolveAnchor(bm.end, project, nodeMap);
+    bm.start.x = p1.x;
+    bm.start.y = p1.y;
+    bm.end.x = p2.x;
+    bm.end.y = p2.y;
+  }
+}
+
+// 計算所有外露梁的 2D 幾何（支援單線示意或帶寬度雙虛線，並自動依 SH 換算梁深）
+export function computeBeamGeometries(project, nodeMap = null) {
+  const nMap = nodeMap || getNodeMap(project);
+  const beams = (project.extensions && project.extensions.beams) || [];
+  const sh = getSlabHeightCm(project);
+  const results = [];
+
+  for (const bm of beams) {
+    const p1 = resolveAnchor(bm.start, project, nMap);
+    const p2 = resolveAnchor(bm.end, project, nMap);
+    const len = distance(p1, p2);
+    const widthCm = Number.isFinite(bm.widthCm) && bm.widthCm > 0 ? bm.widthCm : 0;
+    const bottomHeightCm = Number.isFinite(bm.bottomHeightCm) ? bm.bottomHeightCm : 0;
+    const depthCm = sh && sh > bottomHeightCm ? round1(sh - bottomHeightCm) : null;
+
+    let lines = [[p1, p2]];
+    let polygon = null;
+
+    if (widthCm > 0 && len > 1e-6) {
+      const ux = (p2.x - p1.x) / len;
+      const uy = (p2.y - p1.y) / len;
+      const nx = -uy;
+      const ny = ux;
+      let dPos = widthCm / 2;
+      let dNeg = -widthCm / 2;
+      if (bm.offsetSide === 'left') {
+        dPos = widthCm;
+        dNeg = 0;
+      } else if (bm.offsetSide === 'right') {
+        dPos = 0;
+        dNeg = -widthCm;
+      }
+
+      const pos1 = { x: p1.x + nx * dPos, y: p1.y + ny * dPos };
+      const pos2 = { x: p2.x + nx * dPos, y: p2.y + ny * dPos };
+      const neg1 = { x: p1.x + nx * dNeg, y: p1.y + ny * dNeg };
+      const neg2 = { x: p2.x + nx * dNeg, y: p2.y + ny * dNeg };
+      lines = [
+        [pos1, pos2],
+        [neg1, neg2],
+        [pos1, neg1],
+        [pos2, neg2]
+      ];
+      polygon = [pos1, pos2, neg2, neg1];
+    }
+
+    results.push({
+      beam: bm,
+      p1,
+      p2,
+      len,
+      widthCm,
+      bottomHeightCm,
+      depthCm,
+      lines,
+      polygon
+    });
+  }
+
+  return results;
+}
+
+// 尋找螢幕半徑內最近的外露梁
+export function findNearestBeam(worldPt, project, view, thresholdPx = 22) {
+  const maxWorldDist = thresholdPx / view.scale;
+  const geoms = computeBeamGeometries(project);
+  let best = null;
+  let bestDist = maxWorldDist;
+  for (const bg of geoms) {
+    const proj = projectPointToSegment(worldPt, bg.p1, bg.p2);
+    // 若梁有寬度且點落在梁寬範圍內也算命中
+    const effectiveDist = bg.widthCm > 0 ? Math.max(0, proj.dist - bg.widthCm / 2) : proj.dist;
+    if (effectiveDist <= bestDist) {
+      bestDist = effectiveDist;
+      best = { beam: bg.beam, geom: bg, ...proj };
+    }
+  }
+  return best;
+}
+
+// 尋找點擊的局部天花落差矩形框（優先命中框線，其次框內）
+export function findNearestCeilingZone(worldPt, project, view, thresholdPx = 18) {
+  const zones = (project.extensions && project.extensions.ceilings) || [];
+  const tol = thresholdPx / view.scale;
+  let insideCandidate = null;
+
+  for (let i = zones.length - 1; i >= 0; i--) {
+    const z = zones[i];
+    const x1 = z.x;
+    const y1 = z.y;
+    const x2 = z.x + z.widthCm;
+    const y2 = z.y + z.depthCm;
+
+    const inExtended =
+      worldPt.x >= x1 - tol && worldPt.x <= x2 + tol && worldPt.y >= y1 - tol && worldPt.y <= y2 + tol;
+    if (!inExtended) continue;
+
+    // 貼近四邊邊框優先直接命中
+    const nearEdge =
+      Math.abs(worldPt.x - x1) <= tol ||
+      Math.abs(worldPt.x - x2) <= tol ||
+      Math.abs(worldPt.y - y1) <= tol ||
+      Math.abs(worldPt.y - y2) <= tol;
+    if (nearEdge) return z;
+    if (!insideCandidate && worldPt.x >= x1 && worldPt.x <= x2 && worldPt.y >= y1 && worldPt.y <= y2) {
+      insideCandidate = z;
+    }
+  }
+
+  return insideCandidate;
+}
+
+// 計算整個圖面所有幾何物件（節點 + 牆厚外框 + 檢核線 + 外露梁 + 局部天花）的世界座標邊界盒
 export function computeProjectBounds(project) {
   let minX = Infinity;
   let minY = Infinity;
@@ -767,6 +907,18 @@ export function computeProjectBounds(project) {
     minY = Math.min(minY, p1.y, p2.y);
     maxX = Math.max(maxX, p1.x, p2.x);
     maxY = Math.max(maxY, p1.y, p2.y);
+  }
+  for (const bg of computeBeamGeometries(project, nodeMap)) {
+    minX = Math.min(minX, bg.p1.x, bg.p2.x);
+    minY = Math.min(minY, bg.p1.y, bg.p2.y);
+    maxX = Math.max(maxX, bg.p1.x, bg.p2.x);
+    maxY = Math.max(maxY, bg.p1.y, bg.p2.y);
+  }
+  for (const z of (project.extensions && project.extensions.ceilings) || []) {
+    minX = Math.min(minX, z.x, z.x + z.widthCm);
+    minY = Math.min(minY, z.y, z.y + z.depthCm);
+    maxX = Math.max(maxX, z.x, z.x + z.widthCm);
+    maxY = Math.max(maxY, z.y, z.y + z.depthCm);
   }
 
   if (!Number.isFinite(minX)) return null;

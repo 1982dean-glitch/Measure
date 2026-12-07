@@ -46,6 +46,7 @@
       <div class="hud-top-right">
         <button id="btnAngleSnap" class="hud-btn" type="button" title="切換轉折角度吸附">角度 45°</button>
         <button id="btnWallDefault" class="hud-btn active" type="button" title="設定全域預設牆厚與偏移方向">牆厚 15cm</button>
+        <button id="btnCeilingBase" class="hud-btn" type="button" title="設定樓板淨高 SH / 天花淨高 CH 與局部落差">高程 未設</button>
         <button id="btnDisconnect" class="hud-btn hidden" type="button" title="斷開與上一段的連續起點">斷開起點</button>
         <button id="btnToggleChecks" class="hud-btn" type="button" title="顯示/隱藏檢核線">檢核顯示</button>
       </div>
@@ -74,9 +75,14 @@
         <span class="nav-label">十字檢核</span>
         <span id="checkCountBadge" class="badge hidden">0</span>
       </button>
+      <button id="modeBeam" class="nav-btn" type="button">
+        <span class="nav-icon">═</span>
+        <span class="nav-label">外露梁</span>
+        <span id="beamCountBadge" class="badge beam-badge hidden">0</span>
+      </button>
       <button id="modePan" class="nav-btn" type="button">
         <span class="nav-icon">✥</span>
-        <span class="nav-label">平移檢視</span>
+        <span class="nav-label">平移</span>
       </button>
       <button id="btnCheckList" class="nav-btn" type="button">
         <span class="nav-icon">☰</span>
@@ -151,6 +157,55 @@
           </div>
         </div>
         <input id="checkLabelInput" class="text-input" type="text" placeholder="檢核線標籤（例：十字-1、對角-1）" maxlength="24" />
+      </div>
+
+      <!-- 外露梁模式時顯示：梁底淨高換算梁深＋選填梁寬 -->
+      <div id="beamMetaBox" class="check-meta-box hidden">
+        <div class="check-meta-row">
+          <div class="meta-cell">
+            <span class="meta-label">空間樓板 SH</span>
+            <strong id="beamSlabRefVal">未設定</strong>
+          </div>
+          <div class="meta-cell">
+            <span class="meta-label">自動換算梁深 D</span>
+            <strong id="beamDepthCalcVal">--</strong>
+          </div>
+        </div>
+        <div class="wall-inline-head">
+          <span class="option-label">梁寬（選填，預設單線）</span>
+          <div class="wall-side-mini" id="beamSideGroup">
+            <button class="side-chip" type="button" data-side="left">左</button>
+            <button class="side-chip active" type="button" data-side="center">中</button>
+            <button class="side-chip" type="button" data-side="right">右</button>
+          </div>
+        </div>
+        <div class="wall-chips-row" id="beamWidthPresetGroup">
+          <button class="wall-chip active" type="button" data-bw="0">單線</button>
+          <button class="wall-chip" type="button" data-bw="30">30</button>
+          <button class="wall-chip" type="button" data-bw="40">40</button>
+          <button class="wall-chip" type="button" data-bw="50">50</button>
+          <input id="beamWidthCustomInput" class="wall-custom-input" type="number" inputmode="decimal" step="1" min="0" max="200" placeholder="自訂" />
+        </div>
+        <input id="beamLabelInput" class="text-input" type="text" placeholder="梁編號（例：B1、玄關大梁）" maxlength="24" />
+      </div>
+
+      <!-- 局部天花／樓板高低差矩形框時顯示 -->
+      <div id="ceilingZoneMetaBox" class="check-meta-box hidden">
+        <div class="segmented-control" id="zoneKindGroup">
+          <button class="seg-btn active" type="button" data-kind="ch">天花淨高 CH</button>
+          <button class="seg-btn" type="button" data-kind="sh">樓板淨高 SH</button>
+        </div>
+        <div class="two-col-inputs">
+          <label class="field-label">
+            <span>區域寬度 X (cm)</span>
+            <input id="zoneWidthInput" class="text-input" type="number" inputmode="decimal" step="0.5" min="5" />
+          </label>
+          <label class="field-label">
+            <span>區域深度 Y (cm)</span>
+            <input id="zoneDepthInput" class="text-input" type="number" inputmode="decimal" step="0.5" min="5" />
+          </label>
+        </div>
+        <input id="zoneLabelInput" class="text-input" type="text" placeholder="區域說明（例：冷氣包管、玄關降板）" maxlength="24" />
       </div>
 
       <!-- 備註欄（修改線段或檢核線可選填） -->
@@ -336,6 +391,53 @@
       <div class="wall-modal-actions">
         <button id="btnApplyWallFuture" class="primary-full-btn" type="button">設為後續新牆預設</button>
         <button id="btnApplyWallAll" class="secondary-full-btn" type="button">套用到目前全部既有牆</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 空間基準高程設定彈窗（SH 樓板淨高 / CH 天花淨高＋局部落差矩形） -->
+  <div id="ceilingBaseModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="sheet-card">
+      <div class="sheet-header">
+        <div>
+          <h2 class="sheet-title">空間高程與天花落差</h2>
+          <p class="sheet-subtitle">設定全室基準淨高（供自動換算外露梁深與標記）</p>
+        </div>
+        <button id="btnCloseCeilingBase" class="text-btn" type="button">關閉</button>
+      </div>
+
+      <div class="option-box">
+        <span class="option-label">現況頂部狀態</span>
+        <div class="segmented-control" id="ceilingBaseModeGroup">
+          <button class="seg-btn active" type="button" data-mode="sh">裸露樓板 (SH)</button>
+          <button class="seg-btn" type="button" data-mode="ch">有天花板 (CH)</button>
+        </div>
+        <div class="two-col-inputs">
+          <label class="field-label">
+            <span id="ceilingBaseMainLabel">樓板淨高 SH (cm)</span>
+            <input id="ceilingBaseHeightInput" class="text-input" type="number" inputmode="decimal" step="0.5" min="0" max="1500" placeholder="例 315.0" />
+          </label>
+          <label id="ceilingBaseSlabField" class="field-label hidden">
+            <span>樓板總高 SH (選填)</span>
+            <input id="ceilingBaseSlabInput" class="text-input" type="number" inputmode="decimal" step="0.5" min="0" max="1500" placeholder="例 315.0" />
+          </label>
+        </div>
+        <div class="wall-chips-row" id="ceilingHeightPresets">
+          <button class="wall-chip" type="button" data-h="260">260</button>
+          <button class="wall-chip" type="button" data-h="280">280</button>
+          <button class="wall-chip" type="button" data-h="300">300</button>
+          <button class="wall-chip" type="button" data-h="315">315</button>
+          <button class="wall-chip" type="button" data-h="330">330</button>
+          <button class="wall-chip" type="button" data-h="360">360</button>
+        </div>
+        <button id="btnSaveCeilingBase" class="primary-full-btn" type="button">儲存全室高程</button>
+      </div>
+
+      <div class="option-box">
+        <span class="option-label">局部造型／包管高低差（選用）</span>
+        <p class="option-hint">僅在有局部降板或冷氣包管時，於畫布對角拉出矩形框填入該區高度即可。</p>
+        <button id="btnStartCeilingZone" class="secondary-full-btn accent-outline-btn" type="button">＋ 在畫布拉局部落差矩形框</button>
+        <div id="ceilingZoneList" class="opening-chips-list"></div>
       </div>
     </div>
   </div>

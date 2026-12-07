@@ -214,8 +214,17 @@
     },
     "extensions": {
       "type": "object",
-      "description": "[未來擴充] 空間元素容器（v0.1 預留空陣列）",
+      "description": "空間結構與天花擴充容器",
       "properties": {
+        "ceilingBase": {
+          "type": "object",
+          "description": "空間基準高程（SH = 樓板淨高，CH = 天花淨高）",
+          "properties": {
+            "mode": { "type": "string", "enum": ["sh", "ch"], "default": "sh" },
+            "heightCm": { "type": ["number", "null"], "default": null },
+            "slabHeightCm": { "type": ["number", "null"], "default": null }
+          }
+        },
         "furniture": {
           "type": "array",
           "default": [],
@@ -224,12 +233,12 @@
         "ceilings": {
           "type": "array",
           "default": [],
-          "description": "[未來擴充] 天花板區域與高程清單"
+          "description": "局部天花／樓板高低差矩形區（A-CLNG）"
         },
         "beams": {
           "type": "array",
           "default": [],
-          "description": "[未來擴充] 結構梁清單"
+          "description": "外露梁清單（S-BEAM，記錄地板到梁底淨高）"
         }
       },
       "additionalProperties": true

@@ -13,11 +13,14 @@ import {
   findNearestNode,
   findNearestSegment,
   findNearestCheckLine,
+  findNearestBeam,
+  findNearestCeilingZone,
   evaluateCheckLine,
   snapCheckEndpoint,
   getWallOffsetRange,
   computeWallGeometries,
   computeOpeningGeometries,
+  computeBeamGeometries,
   computeProjectBounds,
   chooseGridStepCm
 } from './geometry.js';
@@ -260,10 +263,10 @@ export class MeasureCanvas {
       return;
     }
 
-    if (this.mode === 'check') {
+    if (this.mode === 'check' || this.mode === 'beam') {
       const startSnap = snapCheckEndpoint(worldPt, project, this.view, null, 0);
       this.dragState = {
-        kind: 'check',
+        kind: this.mode,
         pointerId: e.pointerId,
         pointerType: e.pointerType,
         downScreen: pt,
@@ -272,6 +275,24 @@ export class MeasureCanvas {
         startSnap,
         endSnap: startSnap,
         previewLengthCm: 0
+      };
+      this.render();
+      return;
+    }
+
+    if (this.mode === 'ceiling_zone') {
+      const startSnap = snapCheckEndpoint(worldPt, project, this.view, null, 0);
+      this.dragState = {
+        kind: 'ceiling_zone',
+        pointerId: e.pointerId,
+        pointerType: e.pointerType,
+        downScreen: pt,
+        currentScreen: pt,
+        moved: false,
+        startWorld: startSnap.anchor,
+        endWorld: startSnap.anchor,
+        rect: { x: startSnap.anchor.x, y: startSnap.anchor.y, widthCm: 0, depthCm: 0 },
+        endLabel: startSnap.label
       };
       this.render();
     }
@@ -395,13 +416,53 @@ export class MeasureCanvas {
       return;
     }
 
-    if (this.dragState.kind === 'check' && this.dragState.moved) {
+    if ((this.dragState.kind === 'check' || this.dragState.kind === 'beam') && this.dragState.moved) {
       const aimedPt = { x: pt.x, y: pt.y + touchOffsetY };
       const worldPt = screenToWorld(aimedPt, this.view);
       const angleSnap = project.settings.angleSnapDeg;
-      const endSnap = snapCheckEndpoint(worldPt, project, this.view, this.dragState.startSnap.anchor, angleSnap);
+      let endSnap = snapCheckEndpoint(worldPt, project, this.view, this.dragState.startSnap.anchor, angleSnap);
+
+      // 若畫外露梁未吸附牆角/牆線，自動依 45°/90° 吸附梁走向讓梁線保持垂直水平
+      if (this.dragState.kind === 'beam' && endSnap.snapKind === 'free' && angleSnap > 0) {
+        const s = this.dragState.startSnap.anchor;
+        const rawLen = Math.hypot(worldPt.x - s.x, worldPt.y - s.y);
+        const rawDeg = radToDeg(Math.atan2(worldPt.y - s.y, worldPt.x - s.x));
+        const snappedDeg = snapAngleDeg(rawDeg, angleSnap);
+        const rad = degToRad(snappedDeg);
+        endSnap = {
+          anchor: {
+            type: 'free',
+            nodeId: null,
+            segmentId: null,
+            t: null,
+            x: s.x + Math.cos(rad) * rawLen,
+            y: s.y + Math.sin(rad) * rawLen
+          },
+          snapKind: 'free',
+          label: `${snappedDeg}°`
+        };
+      }
+
       this.dragState.endSnap = endSnap;
       this.dragState.previewLengthCm = distance(this.dragState.startSnap.anchor, endSnap.anchor);
+      this.render();
+      return;
+    }
+
+    if (this.dragState.kind === 'ceiling_zone' && this.dragState.moved) {
+      const aimedPt = { x: pt.x, y: pt.y + touchOffsetY };
+      const worldPt = screenToWorld(aimedPt, this.view);
+      const endSnap = snapCheckEndpoint(worldPt, project, this.view, null, 0);
+      const s = this.dragState.startWorld;
+      const ePt = endSnap.anchor;
+      this.dragState.endWorld = ePt;
+      this.dragState.endLabel = endSnap.label;
+      this.dragState.rect = {
+        x: Math.min(s.x, ePt.x),
+        y: Math.min(s.y, ePt.y),
+        widthCm: Math.abs(ePt.x - s.x),
+        depthCm: Math.abs(ePt.y - s.y)
+      };
       this.render();
     }
   }
@@ -460,6 +521,18 @@ export class MeasureCanvas {
           computedLengthCm: state.previewLengthCm
         });
       }
+    } else if (state.kind === 'beam' && state.previewLengthCm > 0.2) {
+      if (this.cb && this.cb.onFinishDrawBeam) {
+        this.cb.onFinishDrawBeam({
+          start: state.startSnap.anchor,
+          end: state.endSnap.anchor,
+          lengthCm: state.previewLengthCm
+        });
+      }
+    } else if (state.kind === 'ceiling_zone' && state.rect.widthCm >= 5 && state.rect.depthCm >= 5) {
+      if (this.cb && this.cb.onFinishDrawCeilingZone) {
+        this.cb.onFinishDrawCeilingZone(state.rect);
+      }
     }
 
     this.render();
@@ -483,11 +556,26 @@ export class MeasureCanvas {
       if (hitCheck) {
         this.store.selectedCheckLineId = hitCheck.checkLine.id;
         this.store.selectedSegmentId = null;
+        this.store.selectedBeamId = null;
+        this.store.selectedCeilingZoneId = null;
         if (this.cb && this.cb.onSelectCheckLine) {
           this.cb.onSelectCheckLine(hitCheck.checkLine);
         }
         return true;
       }
+    }
+
+    // 檢查是否點到外露梁
+    const hitBeam = findNearestBeam(worldPt, project, this.view, 22);
+    if (hitBeam) {
+      this.store.selectedBeamId = hitBeam.beam.id;
+      this.store.selectedSegmentId = null;
+      this.store.selectedCheckLineId = null;
+      this.store.selectedCeilingZoneId = null;
+      if (this.cb && this.cb.onSelectBeam) {
+        this.cb.onSelectBeam(hitBeam.beam);
+      }
+      return true;
     }
 
     // 畫線模式中點既有節點：快速切換接續起點（方便分支畫隔間）
@@ -507,8 +595,23 @@ export class MeasureCanvas {
     if (hitSeg) {
       this.store.selectedSegmentId = hitSeg.segment.id;
       this.store.selectedCheckLineId = null;
+      this.store.selectedBeamId = null;
+      this.store.selectedCeilingZoneId = null;
       if (this.cb && this.cb.onSelectSegment) {
         this.cb.onSelectSegment(hitSeg.segment);
+      }
+      return true;
+    }
+
+    // 檢查是否點到局部天花／樓板高低差矩形區
+    const hitZone = findNearestCeilingZone(worldPt, project, this.view, 18);
+    if (hitZone) {
+      this.store.selectedCeilingZoneId = hitZone.id;
+      this.store.selectedSegmentId = null;
+      this.store.selectedCheckLineId = null;
+      this.store.selectedBeamId = null;
+      if (this.cb && this.cb.onSelectCeilingZone) {
+        this.cb.onSelectCeilingZone(hitZone);
       }
       return true;
     }
@@ -516,6 +619,8 @@ export class MeasureCanvas {
     // 點空白處取消選取
     this.store.selectedSegmentId = null;
     this.store.selectedCheckLineId = null;
+    this.store.selectedBeamId = null;
+    this.store.selectedCeilingZoneId = null;
     return false;
   }
 
@@ -541,6 +646,13 @@ export class MeasureCanvas {
     // 3. 空畫布新手引導提示
     if (project.segments.length === 0 && !this.dragState) {
       this.drawEmptyHint(ctx);
+    }
+
+    // 3b. 繪製局部天花／樓板高低差矩形區（底層，不遮擋牆線與門窗）
+    const ceilingZones = (project.extensions && project.extensions.ceilings) || [];
+    for (const z of ceilingZones) {
+      const isSelected = z.id === this.store.selectedCeilingZoneId;
+      this.drawCeilingZone(ctx, z, isSelected);
     }
 
     // 4. 繪製牆厚雙線體（含相鄰轉角自動斜接）
@@ -585,6 +697,13 @@ export class MeasureCanvas {
       }
     }
 
+    // 5b. 繪製外露梁（S-BEAM 藍色虛線，含梁底淨高 BH 與自動換算梁深 D）
+    const beamGeoms = computeBeamGeometries(project, nodeMap);
+    for (const bg of beamGeoms) {
+      const isSelected = bg.beam.id === this.store.selectedBeamId;
+      this.drawBeam(ctx, bg, isSelected);
+    }
+
     // 6. 繪製節點與啟用接續點光環
     for (const node of project.nodes) {
       const sp = worldToScreen(node, this.view);
@@ -618,6 +737,10 @@ export class MeasureCanvas {
           this.drawWallPreview(ctx, this.dragState);
         } else if (this.dragState.kind === 'check') {
           this.drawCheckPreview(ctx, this.dragState);
+        } else if (this.dragState.kind === 'beam') {
+          this.drawBeamPreview(ctx, this.dragState);
+        } else if (this.dragState.kind === 'ceiling_zone') {
+          this.drawCeilingZonePreview(ctx, this.dragState);
         }
       }
     }
@@ -945,6 +1068,145 @@ export class MeasureCanvas {
 
     const info = `檢核 · 圖面 ${formatCm(state.previewLengthCm)} cm (${state.endSnap.label})`;
     this.drawFloatingTag(ctx, s2.x, s2.y - 26, info, '#34d399');
+    ctx.restore();
+  }
+
+  drawCeilingZone(ctx, z, isSelected) {
+    const bl = worldToScreen({ x: z.x, y: z.y }, this.view);
+    const tr = worldToScreen({ x: z.x + z.widthCm, y: z.y + z.depthCm }, this.view);
+    const left = Math.min(bl.x, tr.x);
+    const top = Math.min(bl.y, tr.y);
+    const w = Math.abs(tr.x - bl.x);
+    const h = Math.abs(tr.y - bl.y);
+
+    ctx.save();
+    ctx.fillStyle = isSelected ? 'rgba(232, 121, 249, 0.22)' : 'rgba(232, 121, 249, 0.1)';
+    ctx.fillRect(left, top, w, h);
+
+    ctx.beginPath();
+    ctx.setLineDash([6, 5]);
+    ctx.rect(left, top, w, h);
+    ctx.lineWidth = isSelected ? 2.4 : 1.5;
+    ctx.strokeStyle = isSelected ? '#f5d0fe' : '#e879f9';
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    if (w >= 46 && h >= 26) {
+      const code = z.kind === 'sh' ? 'SH' : 'CH';
+      const label = `${z.label ? `${z.label} ` : ''}${code} ${formatCm(z.heightCm)}`;
+      ctx.font = '600 11.5px -apple-system, BlinkMacSystemFont, "Noto Sans TC", sans-serif';
+      const tw = ctx.measureText(label).width + 12;
+      const cx = left + w / 2;
+      const cy = top + h / 2;
+      ctx.fillStyle = 'rgba(13, 19, 26, 0.85)';
+      ctx.strokeStyle = '#e879f9';
+      ctx.lineWidth = 1;
+      this.roundRect(ctx, cx - tw / 2, cy - 10, tw, 20, 6);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#f5d0fe';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, cx, cy + 0.5);
+    }
+    ctx.restore();
+  }
+
+  drawCeilingZonePreview(ctx, state) {
+    const r = state.rect;
+    const bl = worldToScreen({ x: r.x, y: r.y }, this.view);
+    const tr = worldToScreen({ x: r.x + r.widthCm, y: r.y + r.depthCm }, this.view);
+    const left = Math.min(bl.x, tr.x);
+    const top = Math.min(bl.y, tr.y);
+    const w = Math.abs(tr.x - bl.x);
+    const h = Math.abs(tr.y - bl.y);
+    const s2 = worldToScreen(state.endWorld, this.view);
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(232, 121, 249, 0.16)';
+    ctx.fillRect(left, top, w, h);
+    ctx.beginPath();
+    ctx.setLineDash([5, 4]);
+    ctx.rect(left, top, w, h);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#e879f9';
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const info = `局部落差 · ${formatCm(r.widthCm)} × ${formatCm(r.depthCm)} cm`;
+    this.drawFloatingTag(ctx, s2.x, s2.y - 26, info, '#e879f9');
+    ctx.restore();
+  }
+
+  drawBeam(ctx, bg, isSelected) {
+    const color = isSelected ? '#ffffff' : '#60a5fa';
+    const s1 = worldToScreen(bg.p1, this.view);
+    const s2 = worldToScreen(bg.p2, this.view);
+    const screenLen = Math.hypot(s2.x - s1.x, s2.y - s1.y);
+
+    ctx.save();
+    if (bg.polygon) {
+      const poly = bg.polygon.map((p) => worldToScreen(p, this.view));
+      ctx.beginPath();
+      ctx.moveTo(poly[0].x, poly[0].y);
+      ctx.lineTo(poly[1].x, poly[1].y);
+      ctx.lineTo(poly[2].x, poly[2].y);
+      ctx.lineTo(poly[3].x, poly[3].y);
+      ctx.closePath();
+      ctx.fillStyle = isSelected ? 'rgba(96, 165, 250, 0.25)' : 'rgba(96, 165, 250, 0.12)';
+      ctx.fill();
+    }
+
+    ctx.beginPath();
+    ctx.setLineDash([8, 5]);
+    for (const [a, b] of bg.lines) {
+      const sa = worldToScreen(a, this.view);
+      const sb = worldToScreen(b, this.view);
+      ctx.moveTo(sa.x, sa.y);
+      ctx.lineTo(sb.x, sb.y);
+    }
+    ctx.lineWidth = isSelected ? 3 : 2.2;
+    ctx.strokeStyle = color;
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    if (screenLen >= 40 || isSelected) {
+      const depthPart = bg.depthCm !== null ? ` D:${formatCm(bg.depthCm)}` : '';
+      const text = `${bg.beam.label} 梁底 ${formatCm(bg.bottomHeightCm)}${depthPart}`;
+      this.drawAlignedPillLabel(ctx, s1, s2, text, {
+        offsetPx: 14,
+        bg: 'rgba(13, 19, 26, 0.92)',
+        border: color,
+        fg: isSelected ? '#ffffff' : '#93c5fd'
+      });
+    }
+    ctx.restore();
+  }
+
+  drawBeamPreview(ctx, state) {
+    const s1 = worldToScreen(state.startSnap.anchor, this.view);
+    const s2 = worldToScreen(state.endSnap.anchor, this.view);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.setLineDash([7, 5]);
+    ctx.moveTo(s1.x, s1.y);
+    ctx.lineTo(s2.x, s2.y);
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = '#60a5fa';
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    for (const sp of [s1, s2]) {
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, 7, 0, Math.PI * 2);
+      ctx.strokeStyle = '#60a5fa';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+
+    const info = `外露梁 · 長 ${formatCm(state.previewLengthCm)} cm (${state.endSnap.label})`;
+    this.drawFloatingTag(ctx, s2.x, s2.y - 26, info, '#60a5fa');
     ctx.restore();
   }
 
