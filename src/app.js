@@ -30,6 +30,15 @@ import { parseSpokenCm, VoiceInputController } from './voice.js';
 
 const ANGLE_CYCLE = [45, 15, 0]; // 預設 45° -> 15° -> 自由角度
 const VOICE_AUTO_KEY = 'measure_voice_auto_v1';
+const LAYER_VIS_KEY = 'measure_layers_v1';
+const DEFAULT_LAYERS = {
+  checks: true,
+  beams: true,
+  ceilings: true,
+  movableFurniture: true,
+  fixedFurniture: true,
+  voicePins: true
+};
 
 class MeasureApp {
   constructor() {
@@ -37,7 +46,7 @@ class MeasureApp {
     this.mode = 'draw'; // 'draw' | 'check' | 'beam' | 'furniture' | 'ceiling_zone' | 'voice_pin' | 'pan'
     this.objectSubMode = 'furniture'; // 'furniture' | 'beam'
     this.listTab = 'checks'; // 'checks' | 'furniture' | 'voice'
-    this.showCheckLines = true;
+    this.layerVisibility = this.loadLayerVisibilityPref();
     this.toastTimer = null;
 
     // 家具與離線錄音記事草稿狀態
@@ -62,15 +71,10 @@ class MeasureApp {
     this.bindDom();
     this.initVoice();
     this.initCanvas();
+    this.canvasCtrl.setLayerVisibility(this.layerVisibility);
     this.bindUiEvents();
-    this.lastHistoryLen = this.store.history.length;
     this.setupSystemBackInterceptor();
     this.store.subscribe(() => {
-      // 每新增一步可復原紀錄（必在使用者真實點擊互動內），推入一筆真實互動歷史節點以支援連續多次系統返回復原
-      if (this.store.history.length > this.lastHistoryLen) {
-        this.pushBackGuard();
-      }
-      this.lastHistoryLen = this.store.history.length;
       this.syncUi();
     });
     this.syncUi();
@@ -92,7 +96,12 @@ class MeasureApp {
       btnWallDefault: document.getElementById('btnWallDefault'),
       btnCeilingBase: document.getElementById('btnCeilingBase'),
       btnDisconnect: document.getElementById('btnDisconnect'),
-      btnToggleChecks: document.getElementById('btnToggleChecks'),
+      btnLayersModal: document.getElementById('btnLayersModal'),
+      layerModal: document.getElementById('layerModal'),
+      btnCloseLayerModal: document.getElementById('btnCloseLayerModal'),
+      btnLayerWallsOnly: document.getElementById('btnLayerWallsOnly'),
+      btnLayerShowAll: document.getElementById('btnLayerShowAll'),
+      layerToggleList: document.getElementById('layerToggleList'),
       btnRecordVoice: document.getElementById('btnRecordVoice'),
       btnCancelRecord: document.getElementById('btnCancelRecord'),
       btnOpenVoiceList: document.getElementById('btnOpenVoiceList'),
@@ -340,8 +349,8 @@ class MeasureApp {
     this.pushBackGuard = () => {
       try {
         const curDepth = history.state && typeof history.state.depth === 'number' ? history.state.depth : 0;
-        // 控制堆疊上限避免過深，仍足以支援連續數十次上一步
-        if (curDepth >= 65) return;
+        // 僅維持彈窗返回與防誤離哨兵，不介入主畫布 Undo 避免誤觸
+        if (curDepth >= 24) return;
         history.pushState({ measureGuard: true, depth: curDepth + 1 }, '', window.location.href);
       } catch (err) {
         console.warn('pushState 略過：', err);
@@ -373,6 +382,11 @@ class MeasureApp {
       const depth = e.state && typeof e.state.depth === 'number' ? e.state.depth : 0;
 
       // 1. 若有開啟的彈窗或抽屜，系統返回優先關閉它
+      if (!this.el.layerModal.classList.contains('hidden')) {
+        this.el.layerModal.classList.add('hidden');
+        if (depth === 0) this.pushBackGuard();
+        return;
+      }
       if (!this.el.voiceMemoModal.classList.contains('hidden')) {
         this.closeVoiceMemoModal();
         if (depth === 0) this.pushBackGuard();
@@ -414,16 +428,7 @@ class MeasureApp {
         return;
       }
 
-      // 2. 在主畫布有可復原紀錄時：執行上一步（Undo）
-      if (this.store.canUndo) {
-        this.lastEmptyBackAt = 0;
-        this.store.undo();
-        this.showToast('↶ 已返回上一步');
-        if (depth === 0) this.pushBackGuard();
-        return;
-      }
-
-      // 3. 已無上一步可復原：2 秒內再滑一次返回才真正離開 App，防止誤退
+      // 2. 不自動觸發 Undo（防止側滑誤退步驟），僅保留 2 秒內連滑兩次返回才離開的防誤觸保護
       const now = Date.now();
       if (now - this.lastEmptyBackAt < 2000) {
         if (depth > 0) {
@@ -434,7 +439,7 @@ class MeasureApp {
         return;
       }
       this.lastEmptyBackAt = now;
-      this.showToast('已無上一步（2 秒內再返回一次可離開）');
+      this.showToast('2 秒內再滑一次返回可離開（欲復原步驟請點頂部 ↶）');
       if (depth === 0) this.pushBackGuard();
     });
   }
@@ -816,10 +821,25 @@ class MeasureApp {
       this.showToast('已斷開連續起點，下一條將建立新線段');
     });
 
-    this.el.btnToggleChecks.addEventListener('click', () => {
-      this.showCheckLines = !this.showCheckLines;
-      this.canvasCtrl.setShowCheckLines(this.showCheckLines);
-      this.syncUi();
+    this.el.btnLayersModal.addEventListener('click', () => this.openLayerModal());
+    this.el.btnCloseLayerModal.addEventListener('click', () => this.el.layerModal.classList.add('hidden'));
+    this.el.layerModal.addEventListener('click', (e) => {
+      if (e.target === this.el.layerModal) this.el.layerModal.classList.add('hidden');
+    });
+    this.el.btnLayerWallsOnly.addEventListener('click', () => {
+      this.setAllLayersVisible(false);
+      this.showToast('已切換為「純看牆面」（資料完整保留，DXF 仍全部匯出）');
+    });
+    this.el.btnLayerShowAll.addEventListener('click', () => {
+      this.setAllLayersVisible(true);
+      this.showToast('已開啟全部圖層顯示');
+    });
+    this.el.layerToggleList.querySelectorAll('.layer-toggle-row').forEach((row) => {
+      row.addEventListener('click', () => {
+        const key = row.dataset.layer;
+        if (!key || !(key in this.layerVisibility)) return;
+        this.updateLayerVisibility({ [key]: !this.layerVisibility[key] });
+      });
     });
 
     // 縮放鈕
@@ -938,8 +958,7 @@ class MeasureApp {
       } else if (this.listTab === 'voice') {
         this.toggleVoiceRecording();
       } else {
-        this.showCheckLines = true;
-        this.canvasCtrl.setShowCheckLines(true);
+        this.updateLayerVisibility({ checks: true });
         this.setMode('check');
         this.showToast('在空間內拖曳牆角或對牆即可拉出十字／對角檢核線');
       }
@@ -1020,11 +1039,80 @@ class MeasureApp {
   setMode(mode) {
     this.mode = mode;
     this.canvasCtrl.setMode(mode);
-    if (mode === 'check' && !this.showCheckLines) {
-      this.showCheckLines = true;
-      this.canvasCtrl.setShowCheckLines(true);
+    // 切換到特定物件編輯模式時，自動打開對應圖層避免畫出來看不到
+    if (mode === 'check' && !this.layerVisibility.checks) {
+      this.updateLayerVisibility({ checks: true });
+    } else if (mode === 'beam' && !this.layerVisibility.beams) {
+      this.updateLayerVisibility({ beams: true });
+    } else if (mode === 'ceiling_zone' && !this.layerVisibility.ceilings) {
+      this.updateLayerVisibility({ ceilings: true });
+    } else if (mode === 'furniture' && (!this.layerVisibility.movableFurniture || !this.layerVisibility.fixedFurniture)) {
+      this.updateLayerVisibility({ movableFurniture: true, fixedFurniture: true });
+    } else if (mode === 'voice_pin' && !this.layerVisibility.voicePins) {
+      this.updateLayerVisibility({ voicePins: true });
     }
     this.syncUi();
+  }
+
+  loadLayerVisibilityPref() {
+    try {
+      const raw = localStorage.getItem(LAYER_VIS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return {
+          checks: parsed.checks !== false,
+          beams: parsed.beams !== false,
+          ceilings: parsed.ceilings !== false,
+          movableFurniture: parsed.movableFurniture !== false,
+          fixedFurniture: parsed.fixedFurniture !== false,
+          voicePins: parsed.voicePins !== false
+        };
+      }
+    } catch (_) {}
+    return { ...DEFAULT_LAYERS };
+  }
+
+  saveLayerVisibilityPref() {
+    try {
+      localStorage.setItem(LAYER_VIS_KEY, JSON.stringify(this.layerVisibility));
+    } catch (_) {}
+  }
+
+  updateLayerVisibility(patch) {
+    this.layerVisibility = { ...this.layerVisibility, ...patch };
+    this.saveLayerVisibilityPref();
+    this.canvasCtrl.setLayerVisibility(this.layerVisibility);
+    this.renderLayerModalUi();
+    this.syncUi();
+  }
+
+  setAllLayersVisible(visible) {
+    const v = Boolean(visible);
+    this.updateLayerVisibility({
+      checks: v,
+      beams: v,
+      ceilings: v,
+      movableFurniture: v,
+      fixedFurniture: v,
+      voicePins: v
+    });
+  }
+
+  openLayerModal() {
+    this.renderLayerModalUi();
+    this.el.layerModal.classList.remove('hidden');
+    if (this.pushBackGuard) this.pushBackGuard();
+  }
+
+  renderLayerModalUi() {
+    if (!this.el.layerToggleList) return;
+    this.el.layerToggleList.querySelectorAll('.layer-toggle-row').forEach((row) => {
+      const key = row.dataset.layer;
+      const isOn = Boolean(this.layerVisibility[key]);
+      row.classList.toggle('active', isOn);
+      const pill = row.querySelector('.layer-switch-pill');
+      if (pill) pill.textContent = isOn ? '顯示' : '隱藏';
+    });
   }
 
   syncUi() {
@@ -1048,8 +1136,15 @@ class MeasureApp {
     const hasActiveNode = Boolean(this.store.activeNodeId) && this.mode === 'draw';
     this.el.btnDisconnect.classList.toggle('hidden', !hasActiveNode);
 
-    this.el.btnToggleChecks.textContent = this.showCheckLines ? '檢核：顯示' : '檢核：隱藏';
-    this.el.btnToggleChecks.classList.toggle('active', this.showCheckLines);
+    const layerKeys = Object.keys(DEFAULT_LAYERS);
+    const activeLayerCount = layerKeys.filter((k) => this.layerVisibility[k]).length;
+    const allLayersOn = activeLayerCount === layerKeys.length;
+    this.el.btnLayersModal.textContent = allLayersOn
+      ? '圖層：全顯示'
+      : activeLayerCount === 0
+        ? '圖層：純牆面'
+        : `圖層：${activeLayerCount}/${layerKeys.length}`;
+    this.el.btnLayersModal.classList.toggle('active', !allLayersOn);
 
     const checkCount = (p.checkLines || []).length;
     this.el.checkCountBadge.textContent = String(checkCount);
@@ -2578,6 +2673,11 @@ class MeasureApp {
         note
       });
       this.showToast(`已放置「${name}」${formatCm(widthCm)}×${formatCm(depthCm)} cm`);
+    }
+
+    const layerKey = this.furnDraft.kind === 'fixed' ? 'fixedFurniture' : 'movableFurniture';
+    if (!this.layerVisibility[layerKey]) {
+      this.updateLayerVisibility({ [layerKey]: true });
     }
 
     this.closeFurnitureModal();

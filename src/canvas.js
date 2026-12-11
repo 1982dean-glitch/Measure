@@ -45,6 +45,14 @@ export class MeasureCanvas {
 
     this.mode = 'draw'; // 'draw' | 'check' | 'pan'
     this.showCheckLines = true;
+    this.layerVisibility = {
+      checks: true,
+      beams: true,
+      ceilings: true,
+      movableFurniture: true,
+      fixedFurniture: true,
+      voicePins: true
+    };
 
     this.width = 0;
     this.height = 0;
@@ -77,8 +85,24 @@ export class MeasureCanvas {
   }
 
   setShowCheckLines(show) {
-    this.showCheckLines = show;
+    this.showCheckLines = Boolean(show);
+    this.layerVisibility.checks = Boolean(show);
     this.render();
+  }
+
+  setLayerVisibility(vis) {
+    this.layerVisibility = {
+      ...this.layerVisibility,
+      ...vis
+    };
+    this.showCheckLines = Boolean(this.layerVisibility.checks);
+    this.render();
+  }
+
+  isFurnitureVisible(item) {
+    return item && item.kind === 'fixed'
+      ? Boolean(this.layerVisibility.fixedFurniture)
+      : Boolean(this.layerVisibility.movableFurniture);
   }
 
   setBranchPreview(preview) {
@@ -298,7 +322,7 @@ export class MeasureCanvas {
     }
 
     if (this.mode === 'furniture') {
-      const hitFurn = findNearestFurniture(worldPt, project, this.view, 18);
+      const hitFurn = findNearestFurniture(worldPt, project, this.view, 18, (f) => this.isFurnitureVisible(f));
       if (hitFurn) {
         this.dragState = {
           kind: 'drag-furniture',
@@ -645,19 +669,21 @@ export class MeasureCanvas {
   handleTap(worldPt) {
     const project = this.store.project;
 
-    // 優先檢查是否點到現場錄音圖釘（位置標記點）
-    const hitPin = findNearestVoicePin(worldPt, project, this.view, 22);
-    if (hitPin) {
-      this.store.selectedVoiceNoteId = hitPin.voiceNote.id;
-      this.store.selectedSegmentId = null;
-      this.store.selectedCheckLineId = null;
-      this.store.selectedBeamId = null;
-      this.store.selectedCeilingZoneId = null;
-      this.store.selectedFurnitureId = null;
-      if (this.cb && this.cb.onSelectVoicePin) {
-        this.cb.onSelectVoicePin(hitPin.voiceNote);
+    // 優先檢查是否點到現場錄音圖釘（位置標記點，隱藏時略過避免誤觸）
+    if (this.layerVisibility.voicePins) {
+      const hitPin = findNearestVoicePin(worldPt, project, this.view, 22);
+      if (hitPin) {
+        this.store.selectedVoiceNoteId = hitPin.voiceNote.id;
+        this.store.selectedSegmentId = null;
+        this.store.selectedCheckLineId = null;
+        this.store.selectedBeamId = null;
+        this.store.selectedCeilingZoneId = null;
+        this.store.selectedFurnitureId = null;
+        if (this.cb && this.cb.onSelectVoicePin) {
+          this.cb.onSelectVoicePin(hitPin.voiceNote);
+        }
+        return true;
       }
-      return true;
     }
 
     // 錄音圖釘擺放模式：在畫布任一點一下即落點
@@ -668,8 +694,8 @@ export class MeasureCanvas {
       return true;
     }
 
-    // 若在檢核模式或開啟顯示檢核線，先檢查是否點到檢核線
-    if (this.showCheckLines) {
+    // 若開啟顯示檢核線，先檢查是否點到檢核線
+    if (this.layerVisibility.checks) {
       const hitCheck = findNearestCheckLine(worldPt, project, this.view, 22);
       if (hitCheck) {
         this.store.selectedCheckLineId = hitCheck.checkLine.id;
@@ -684,18 +710,20 @@ export class MeasureCanvas {
       }
     }
 
-    // 檢查是否點到外露梁
-    const hitBeam = findNearestBeam(worldPt, project, this.view, 22);
-    if (hitBeam) {
-      this.store.selectedBeamId = hitBeam.beam.id;
-      this.store.selectedSegmentId = null;
-      this.store.selectedCheckLineId = null;
-      this.store.selectedCeilingZoneId = null;
-      this.store.selectedFurnitureId = null;
-      if (this.cb && this.cb.onSelectBeam) {
-        this.cb.onSelectBeam(hitBeam.beam);
+    // 檢查是否點到外露梁（隱藏時不攔截點擊）
+    if (this.layerVisibility.beams) {
+      const hitBeam = findNearestBeam(worldPt, project, this.view, 22);
+      if (hitBeam) {
+        this.store.selectedBeamId = hitBeam.beam.id;
+        this.store.selectedSegmentId = null;
+        this.store.selectedCheckLineId = null;
+        this.store.selectedCeilingZoneId = null;
+        this.store.selectedFurnitureId = null;
+        if (this.cb && this.cb.onSelectBeam) {
+          this.cb.onSelectBeam(hitBeam.beam);
+        }
+        return true;
       }
-      return true;
     }
 
     // 畫線模式中點既有節點：快速切換接續起點（方便分支畫隔間）
@@ -724,8 +752,8 @@ export class MeasureCanvas {
       return true;
     }
 
-    // 檢查是否點到簡易家具／固定櫃
-    const hitFurn = findNearestFurniture(worldPt, project, this.view, 18);
+    // 檢查是否點到可見的簡易家具／固定櫃
+    const hitFurn = findNearestFurniture(worldPt, project, this.view, 18, (f) => this.isFurnitureVisible(f));
     if (hitFurn) {
       this.store.selectedFurnitureId = hitFurn.furniture.id;
       this.store.selectedSegmentId = null;
@@ -739,17 +767,19 @@ export class MeasureCanvas {
     }
 
     // 檢查是否點到局部天花／樓板高低差矩形區
-    const hitZone = findNearestCeilingZone(worldPt, project, this.view, 18);
-    if (hitZone) {
-      this.store.selectedCeilingZoneId = hitZone.id;
-      this.store.selectedSegmentId = null;
-      this.store.selectedCheckLineId = null;
-      this.store.selectedBeamId = null;
-      this.store.selectedFurnitureId = null;
-      if (this.cb && this.cb.onSelectCeilingZone) {
-        this.cb.onSelectCeilingZone(hitZone);
+    if (this.layerVisibility.ceilings) {
+      const hitZone = findNearestCeilingZone(worldPt, project, this.view, 18);
+      if (hitZone) {
+        this.store.selectedCeilingZoneId = hitZone.id;
+        this.store.selectedSegmentId = null;
+        this.store.selectedCheckLineId = null;
+        this.store.selectedBeamId = null;
+        this.store.selectedFurnitureId = null;
+        if (this.cb && this.cb.onSelectCeilingZone) {
+          this.cb.onSelectCeilingZone(hitZone);
+        }
+        return true;
       }
-      return true;
     }
 
     // 家具模式點空白處：直接開啟放置彈窗定位於該點
@@ -794,15 +824,18 @@ export class MeasureCanvas {
     }
 
     // 3b. 繪製局部天花／樓板高低差矩形區（底層，不遮擋牆線與門窗）
-    const ceilingZones = (project.extensions && project.extensions.ceilings) || [];
-    for (const z of ceilingZones) {
-      const isSelected = z.id === this.store.selectedCeilingZoneId;
-      this.drawCeilingZone(ctx, z, isSelected);
+    if (this.layerVisibility.ceilings) {
+      const ceilingZones = (project.extensions && project.extensions.ceilings) || [];
+      for (const z of ceilingZones) {
+        const isSelected = z.id === this.store.selectedCeilingZoneId;
+        this.drawCeilingZone(ctx, z, isSelected);
+      }
     }
 
-    // 3c. 繪製簡易家具／固定櫃體（活動家具虛線青綠框、固定家具實線amber對角框）
+    // 3c. 繪製簡易家具／固定櫃體（依活動家具 / 固定櫃開關獨立隱顯）
     const furnitureList = (project.extensions && project.extensions.furniture) || [];
     for (const f of furnitureList) {
+      if (!this.isFurnitureVisible(f)) continue;
       const isSelected = f.id === this.store.selectedFurnitureId;
       this.drawFurnitureItem(ctx, f, isSelected);
     }
@@ -866,7 +899,7 @@ export class MeasureCanvas {
     }
 
     // 5. 繪製空間十字線 / 對角檢核線
-    if (this.showCheckLines) {
+    if (this.layerVisibility.checks) {
       for (const cl of project.checkLines || []) {
         const ev = evaluateCheckLine(cl, project, nodeMap);
         const isSelected = cl.id === this.store.selectedCheckLineId;
@@ -875,10 +908,12 @@ export class MeasureCanvas {
     }
 
     // 5b. 繪製外露梁（S-BEAM 藍色虛線，含梁底淨高 BH 與自動換算梁深 D）
-    const beamGeoms = computeBeamGeometries(project, nodeMap);
-    for (const bg of beamGeoms) {
-      const isSelected = bg.beam.id === this.store.selectedBeamId;
-      this.drawBeam(ctx, bg, isSelected);
+    if (this.layerVisibility.beams) {
+      const beamGeoms = computeBeamGeometries(project, nodeMap);
+      for (const bg of beamGeoms) {
+        const isSelected = bg.beam.id === this.store.selectedBeamId;
+        this.drawBeam(ctx, bg, isSelected);
+      }
     }
 
     // 6. 繪製節點與啟用接續點光環
@@ -906,13 +941,15 @@ export class MeasureCanvas {
     }
 
     // 6b. 繪製現場錄音圖釘標記
-    const voiceNotes = (project.extensions && project.extensions.voiceNotes) || [];
-    let pinIndex = 0;
-    for (const vn of voiceNotes) {
-      if (!vn || !vn.pin || !Number.isFinite(vn.pin.x) || !Number.isFinite(vn.pin.y)) continue;
-      pinIndex += 1;
-      const isSelected = vn.id === this.store.selectedVoiceNoteId;
-      this.drawVoicePin(ctx, vn, pinIndex, isSelected);
+    if (this.layerVisibility.voicePins) {
+      const voiceNotes = (project.extensions && project.extensions.voiceNotes) || [];
+      let pinIndex = 0;
+      for (const vn of voiceNotes) {
+        if (!vn || !vn.pin || !Number.isFinite(vn.pin.x) || !Number.isFinite(vn.pin.y)) continue;
+        pinIndex += 1;
+        const isSelected = vn.id === this.store.selectedVoiceNoteId;
+        this.drawVoicePin(ctx, vn, pinIndex, isSelected);
+      }
     }
 
     // 7. 繪製拖曳預覽與手勢視覺回饋

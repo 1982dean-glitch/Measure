@@ -45,7 +45,7 @@
           <button id="btnWallDefault" class="hud-btn active" type="button" title="設定全域預設牆厚與偏移方向">牆厚 15cm</button>
           <button id="btnCeilingBase" class="hud-btn" type="button" title="設定樓板淨高 SH / 天花淨高 CH 與局部落差">高程 未設</button>
           <button id="btnDisconnect" class="hud-btn hidden" type="button" title="斷開與上一段的連續起點">斷開起點</button>
-          <button id="btnToggleChecks" class="hud-btn" type="button" title="顯示/隱藏檢核線">檢核顯示</button>
+          <button id="btnLayersModal" class="hud-btn active" type="button" title="開關圖層顯示（檢核線、外露梁、天花、家具、錄音圖釘）">圖層：全顯示</button>
         </div>
         <div id="toastBanner" class="toast-banner hidden"></div>
       </div>
@@ -697,6 +697,51 @@
 
       <div class="sheet-footer">
         <button id="btnAddCheckFromList" class="primary-full-btn" type="button">＋ 新增十字 / 對角檢核線</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 圖層顯示控制彈窗 -->
+  <div id="layerModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="sheet-card">
+      <div class="sheet-header">
+        <div>
+          <h2 class="sheet-title">圖層顯示控制</h2>
+          <p class="sheet-subtitle">僅控制畫面顯示與防誤觸，不刪除資料；DXF 一律全部匯出</p>
+        </div>
+        <button id="btnCloseLayerModal" class="text-btn" type="button">關閉</button>
+      </div>
+
+      <div class="two-col-inputs">
+        <button id="btnLayerWallsOnly" class="secondary-full-btn" type="button">純看牆面（全關）</button>
+        <button id="btnLayerShowAll" class="secondary-full-btn accent-outline-btn" type="button">全部顯示</button>
+      </div>
+
+      <div id="layerToggleList" class="layer-toggle-list">
+        <button class="layer-toggle-row active" type="button" data-layer="checks">
+          <span>📐 十字／對角檢核線 (A-CHECK)</span>
+          <span class="layer-switch-pill">顯示</span>
+        </button>
+        <button class="layer-toggle-row active" type="button" data-layer="beams">
+          <span>📏 外露梁 (S-BEAM)</span>
+          <span class="layer-switch-pill">顯示</span>
+        </button>
+        <button class="layer-toggle-row active" type="button" data-layer="ceilings">
+          <span>⬜ 天花／地坪落差 (A-CLNG)</span>
+          <span class="layer-switch-pill">顯示</span>
+        </button>
+        <button class="layer-toggle-row active" type="button" data-layer="movableFurniture">
+          <span>🛋️ 活動家具 (A-FURN)</span>
+          <span class="layer-switch-pill">顯示</span>
+        </button>
+        <button class="layer-toggle-row active" type="button" data-layer="fixedFurniture">
+          <span>🗄️ 固定櫃體 (A-CABN)</span>
+          <span class="layer-switch-pill">顯示</span>
+        </button>
+        <button class="layer-toggle-row active" type="button" data-layer="voicePins">
+          <span>🎙️ 錄音圖釘標記</span>
+          <span class="layer-switch-pill">顯示</span>
+        </button>
       </div>
     </div>
   </div>

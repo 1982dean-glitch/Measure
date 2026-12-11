@@ -1755,7 +1755,7 @@ export function computeWallAttachedFurniturePose({
 }
 
 // 尋找螢幕半徑內最近的家具（點在矩形內部優先，多個重疊時優先較小或較晚建立者）
-export function findNearestFurniture(worldPt, project, view, thresholdPx = 18) {
+export function findNearestFurniture(worldPt, project, view, thresholdPx = 18, filterFn = null) {
   const list = (project.extensions && project.extensions.furniture) || [];
   if (list.length === 0) return null;
   const maxWorldDist = thresholdPx / view.scale;
@@ -1766,6 +1766,7 @@ export function findNearestFurniture(worldPt, project, view, thresholdPx = 18) {
 
   for (let i = list.length - 1; i >= 0; i--) {
     const f = list[i];
+    if (filterFn && !filterFn(f)) continue;
     const rad = degToRad(Number(f.angleDeg) || 0);
     const ux = Math.cos(rad);
     const uy = Math.sin(rad);
