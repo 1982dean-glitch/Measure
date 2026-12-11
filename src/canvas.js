@@ -1171,15 +1171,15 @@ export class MeasureCanvas {
     const s1 = worldToScreen(p1, this.view);
     const s2 = worldToScreen(p2, this.view);
 
-    // 跨牆輔助橋接段僅繪製極淡細虛線（不畫尺寸標籤與亮藍線，保持圖面清爽）
+    // 跨牆輔助橋接段改以清晰琥珀虛線連結，方便辨識跨牆起算點非斷線
     if (seg.isBridge) {
       ctx.save();
       ctx.beginPath();
-      ctx.setLineDash([3, 3]);
+      ctx.setLineDash([4, 3]);
       ctx.moveTo(s1.x, s1.y);
       ctx.lineTo(s2.x, s2.y);
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.85)';
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.restore();
@@ -1387,15 +1387,14 @@ export class MeasureCanvas {
     let previewStart = state.startWorld;
     let crossInfo = null;
     if (state.startNodeId && !state.snapEndNode) {
-      crossInfo = detectWallCrossing(this.store.project, state.startNodeId, state.snappedAngleDeg);
-      if (crossInfo && state.previewLengthCm > crossInfo.shiftAlongRay) {
+      const detected = detectWallCrossing(this.store.project, state.startNodeId, state.snappedAngleDeg);
+      if (detected && !detected.isCornerOnly && state.previewLengthCm > detected.shiftAlongRay) {
+        crossInfo = detected;
         const rad = degToRad(state.snappedAngleDeg);
         previewStart = {
           x: state.startWorld.x + Math.cos(rad) * crossInfo.shiftAlongRay,
           y: state.startWorld.y + Math.sin(rad) * crossInfo.shiftAlongRay
         };
-      } else {
-        crossInfo = null;
       }
     }
 

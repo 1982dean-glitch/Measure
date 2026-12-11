@@ -393,6 +393,14 @@ export function detectWallCrossing(project, startNodeId, angleDeg) {
   const uxNew = Math.cos(rad);
   const uyNew = Math.sin(rad);
 
+  let touchingHostCount = 0;
+  for (const seg of project.segments) {
+    if (seg.isBridge) continue;
+    if (seg.startNodeId === startNodeId || seg.endNodeId === startNodeId) {
+      touchingHostCount += 1;
+    }
+  }
+
   let best = null;
   for (const seg of project.segments) {
     if (seg.isBridge) continue;
@@ -423,12 +431,138 @@ export function detectWallCrossing(project, startNodeId, angleDeg) {
         hostThicknessCm: seg.wall.thicknessCm,
         wallThicknessOnSide: round1(wallThicknessOnSide),
         shiftAlongRay,
+        isCornerOnly: touchingHostCount <= 1,
         absDotN: Math.abs(dotN)
       };
     }
   }
 
   return best;
+}
+
+/**
+ * 同步所有跨牆輔助橋接段（isBridge）：
+ * 當主牆修改牆厚或偏心側（左/中/右）時，自動聯動縮放橋接段與下游牆體起點；
+ * 若牆厚已翻轉到另一側或改為單線（新跨越量為 0），則自動收回橋接並黏回原牆角端點。
+ */
+export function syncWallBridgesInProject(project) {
+  if (!project || !Array.isArray(project.segments) || project.segments.length === 0) return false;
+  const bridges = project.segments.filter((s) => s.isBridge);
+  if (bridges.length === 0) return false;
+
+  let changed = false;
+
+  for (const bridge of bridges) {
+    if (!project.segments.includes(bridge)) continue;
+    const nodeMap = getNodeMap(project);
+    const startNode = nodeMap.get(bridge.startNodeId);
+    const endNode = nodeMap.get(bridge.endNodeId);
+    if (!startNode || !endNode) continue;
+
+    const info = detectWallCrossing(project, bridge.startNodeId, bridge.angleDeg);
+    const newShift = info ? info.shiftAlongRay : 0;
+    const rad = degToRad(bridge.angleDeg || 0);
+    const targetEnd = {
+      x: startNode.x + Math.cos(rad) * newShift,
+      y: startNode.y + Math.sin(rad) * newShift
+    };
+    const dx = targetEnd.x - endNode.x;
+    const dy = targetEnd.y - endNode.y;
+
+    if (Math.hypot(dx, dy) > 0.05) {
+      // 找出從橋接終點出發且不經過橋接段本身的下游連通節點
+      const adj = new Map();
+      for (const n of project.nodes) adj.set(n.id, []);
+      for (const s of project.segments) {
+        if (s.id === bridge.id) continue;
+        if (adj.has(s.startNodeId) && adj.has(s.endNodeId)) {
+          adj.get(s.startNodeId).push(s.endNodeId);
+          adj.get(s.endNodeId).push(s.startNodeId);
+        }
+      }
+
+      const visited = new Set([endNode.id]);
+      const queue = [endNode.id];
+      let touchesStart = false;
+      while (queue.length > 0) {
+        const curr = queue.shift();
+        for (const nxt of adj.get(curr) || []) {
+          if (nxt === startNode.id) {
+            touchesStart = true;
+            continue;
+          }
+          if (!visited.has(nxt)) {
+            visited.add(nxt);
+            queue.push(nxt);
+          }
+        }
+      }
+
+      const movedSet = new Set();
+      if (!touchesStart) {
+        for (const nid of visited) {
+          const n = nodeMap.get(nid);
+          if (n) {
+            n.x += dx;
+            n.y += dy;
+            movedSet.add(nid);
+          }
+        }
+      } else {
+        endNode.x = targetEnd.x;
+        endNode.y = targetEnd.y;
+        movedSet.add(endNode.id);
+      }
+
+      for (const s of project.segments) {
+        if (s.id === bridge.id) continue;
+        const mStart = movedSet.has(s.startNodeId);
+        const mEnd = movedSet.has(s.endNodeId);
+        if (mStart !== mEnd) {
+          const p1 = nodeMap.get(s.startNodeId);
+          const p2 = nodeMap.get(s.endNodeId);
+          if (p1 && p2) {
+            s.length = round1(distance(p1, p2));
+            s.angleDeg = radToDeg(Math.atan2(p2.y - p1.y, p2.x - p1.x));
+          }
+        }
+      }
+      changed = true;
+    }
+
+    if (newShift <= 0.1) {
+      // 主牆厚度已不在該側：收回橋接段，將橋接終點合併回主牆端點
+      const oldEndId = endNode.id;
+      const hostStartId = startNode.id;
+
+      for (const s of project.segments) {
+        if (s.id === bridge.id) continue;
+        if (s.startNodeId === oldEndId) s.startNodeId = hostStartId;
+        if (s.endNodeId === oldEndId) s.endNodeId = hostStartId;
+      }
+      for (const cl of project.checkLines || []) {
+        if (cl.start && cl.start.type === 'node' && cl.start.nodeId === oldEndId) cl.start.nodeId = hostStartId;
+        if (cl.end && cl.end.type === 'node' && cl.end.nodeId === oldEndId) cl.end.nodeId = hostStartId;
+      }
+      for (const bm of (project.extensions && project.extensions.beams) || []) {
+        if (bm.start && bm.start.type === 'node' && bm.start.nodeId === oldEndId) bm.start.nodeId = hostStartId;
+        if (bm.end && bm.end.type === 'node' && bm.end.nodeId === oldEndId) bm.end.nodeId = hostStartId;
+      }
+
+      project.segments = project.segments.filter((s) => s.id !== bridge.id);
+      project.nodes = project.nodes.filter((n) => n.id !== oldEndId);
+      changed = true;
+    } else {
+      bridge.length = round1(newShift);
+      if (info && info.hostSegmentId) bridge.hostSegmentId = info.hostSegmentId;
+    }
+  }
+
+  if (changed) {
+    syncCheckLines(project);
+    syncBeams(project);
+  }
+  return changed;
 }
 
 /**

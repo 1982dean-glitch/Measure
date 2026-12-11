@@ -10,6 +10,8 @@ import {
   mergeCollinearWallsInProject,
   findTriangulationCandidates,
   calibrateCornerByTriangle,
+  detectWallCrossing,
+  syncWallBridgesInProject,
   syncCheckLines,
   syncBeams
 } from './geometry.js';
@@ -427,8 +429,10 @@ export class MeasureStore {
     const side = offsetSide || 'right';
     this.project.settings.defaultWall = { thicknessCm: t, offsetSide: side };
     for (const seg of this.project.segments) {
+      if (seg.isBridge) continue;
       seg.wall = t > 0 ? { thicknessCm: t, offsetSide: side } : null;
     }
+    syncWallBridgesInProject(this.project);
     this.saveToStorage();
     this.notify();
   }
@@ -452,8 +456,9 @@ export class MeasureStore {
 
     const rad = degToRad(angleDeg);
 
-    // 若使用者選擇「從對側牆面起算」，先跨越主牆厚度建立無形拓撲橋接段至對側表面
+    // 若使用者選擇「從對側牆面起算」，先跨越主牆厚度建立輔助橋接段至對側表面
     if (crossWallShiftCm > 0.1) {
+      const hostInfo = detectWallCrossing(p, sNode.id, angleDeg);
       const faceNode = {
         id: makeId('n'),
         x: sNode.x + Math.cos(rad) * crossWallShiftCm,
@@ -468,6 +473,7 @@ export class MeasureStore {
         angleDeg: radToDeg(rad),
         layer: 'A-WALL-MEAS',
         isBridge: true,
+        hostSegmentId: hostInfo ? hostInfo.hostSegmentId : null,
         note: '跨牆連結',
         wall: null,
         openings: []
@@ -552,6 +558,7 @@ export class MeasureStore {
       } else {
         seg.wall = null;
       }
+      syncWallBridgesInProject(p);
     }
     if (typeof isLowWall === 'boolean') {
       seg.isLowWall = isLowWall;

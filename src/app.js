@@ -1233,7 +1233,7 @@ class MeasureApp {
       kind: 'new-seg',
       draft,
       crossInfo,
-      useCrossWall: Boolean(crossInfo)
+      useCrossWall: Boolean(crossInfo && !crossInfo.isCornerOnly)
     };
     this.keypadBuffer = '';
     this.keypadFreshReplace = false;
@@ -1270,12 +1270,16 @@ class MeasureApp {
     const wallCm = crossInfo.wallThicknessOnSide;
     if (useCrossWall) {
       this.el.crossWallLabel.textContent = `從對側牆面起算（自動跨過 ${formatCm(wallCm)} cm 牆厚）`;
-      this.el.crossWallHint.textContent = '已扣除主牆厚，輸入左側/對側房間實測淨長即可（亮藍線不穿牆）。';
+      this.el.crossWallHint.textContent = '已扣除主牆厚，輸入左側/對側房間實測淨長即可（若事後修改主牆偏心會自動聯動對齊）。';
       const netApprox = Math.max(0, draft.approxLengthCm - shiftCm);
       this.el.keypadSubtitle.textContent = `角度 ${Math.round(draft.angleDeg)}° · 對側淨長手繪約 ${formatCm(netApprox)} cm`;
     } else {
-      this.el.crossWallLabel.textContent = `改為從原基準線起算（點擊切回跨過 ${formatCm(wallCm)} cm）`;
-      this.el.crossWallHint.textContent = '從主牆基準線直接起算（包含主牆厚度在內）。';
+      this.el.crossWallLabel.textContent = crossInfo.isCornerOnly
+        ? `沿牆角基準起算（點此改為跨過 ${formatCm(wallCm)} cm 牆厚）`
+        : `改為從原基準線起算（點擊切回跨過 ${formatCm(wallCm)} cm）`;
+      this.el.crossWallHint.textContent = crossInfo.isCornerOnly
+        ? '轉角預設緊接牆角端點，調整牆厚偏心時起點不會懸空；若要從牆另一面起算可點擊切換。'
+        : '從主牆基準線直接起算（包含主牆厚度在內）。';
       this.el.keypadSubtitle.textContent = `角度 ${Math.round(draft.angleDeg)}° · 手繪約 ${formatCm(draft.approxLengthCm)} cm`;
     }
   }
