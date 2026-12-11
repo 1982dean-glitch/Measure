@@ -35,6 +35,10 @@ export const MAX_SCALE = 80.0; // px/cm -> 1 cm 顯示為 80 px
 const DOUBLE_TAP_WINDOW_MS = 340;  // Google Maps 風格雙擊按住縮放判定時間
 const DOUBLE_TAP_RADIUS_PX = 44;
 const ONE_FINGER_ZOOM_SENSITIVITY = 0.009;
+const LONG_PRESS_DRAW_MS = 300;    // 畫線模式空白處長按起筆判定時間
+const NODE_DRAW_HIT_RADIUS_PX = 34; // 牆角端點單指抓拖熱區（便於大拇指對準）
+const EDGE_PAN_MARGIN_PX = 40;     // 畫線拖曳貼近螢幕邊緣自動捲動區
+const EDGE_PAN_MAX_SPEED_PX = 8.5;
 
 export class MeasureCanvas {
   constructor(canvasEl, store, callbacks) {
@@ -72,16 +76,72 @@ export class MeasureCanvas {
     this.dragState = null;
     this.lastTapInfo = null;
     this.branchPreview = null;
+    this.longPressTimer = null;
+    this.edgePanRafId = null;
 
     this.bindEvents();
     this.resize();
   }
 
   setMode(mode) {
+    this.clearLongPressTimer();
+    this.stopEdgePan();
     this.mode = mode;
     this.dragState = null;
     this.canvas.style.cursor = mode === 'pan' ? 'grab' : 'crosshair';
     this.render();
+  }
+
+  clearLongPressTimer() {
+    if (this.longPressTimer) {
+      clearTimeout(this.longPressTimer);
+      this.longPressTimer = null;
+    }
+  }
+
+  stopEdgePan() {
+    if (this.edgePanRafId !== null) {
+      cancelAnimationFrame(this.edgePanRafId);
+      this.edgePanRafId = null;
+    }
+  }
+
+  ensureEdgePanLoop() {
+    if (this.edgePanRafId !== null) return;
+    const step = () => {
+      this.edgePanRafId = null;
+      const st = this.dragState;
+      if (!st || !st.moved) return;
+      const canEdgePan =
+        st.kind === 'draw' ||
+        st.kind === 'check' ||
+        st.kind === 'beam' ||
+        st.kind === 'ceiling_zone';
+      if (!canEdgePan || !st.currentScreen) return;
+
+      const { x, y } = st.currentScreen;
+      let vx = 0;
+      let vy = 0;
+      if (x < EDGE_PAN_MARGIN_PX) {
+        vx = ((EDGE_PAN_MARGIN_PX - x) / EDGE_PAN_MARGIN_PX) * EDGE_PAN_MAX_SPEED_PX;
+      } else if (x > this.width - EDGE_PAN_MARGIN_PX) {
+        vx = -((x - (this.width - EDGE_PAN_MARGIN_PX)) / EDGE_PAN_MARGIN_PX) * EDGE_PAN_MAX_SPEED_PX;
+      }
+      if (y < EDGE_PAN_MARGIN_PX) {
+        vy = ((EDGE_PAN_MARGIN_PX - y) / EDGE_PAN_MARGIN_PX) * EDGE_PAN_MAX_SPEED_PX;
+      } else if (y > this.height - EDGE_PAN_MARGIN_PX) {
+        vy = -((y - (this.height - EDGE_PAN_MARGIN_PX)) / EDGE_PAN_MARGIN_PX) * EDGE_PAN_MAX_SPEED_PX;
+      }
+
+      if (Math.abs(vx) < 0.25 && Math.abs(vy) < 0.25) return;
+
+      this.view.offsetX += vx;
+      this.view.offsetY += vy;
+      this.updateDragPreviewGeometry(st.currentScreen);
+      this.render();
+      this.edgePanRafId = requestAnimationFrame(step);
+    };
+    this.edgePanRafId = requestAnimationFrame(step);
   }
 
   setShowCheckLines(show) {
@@ -216,6 +276,8 @@ export class MeasureCanvas {
 
     // 雙指進入縮放/平移模式，立刻取消單指草稿避免誤畫
     if (this.pointers.size === 2) {
+      this.clearLongPressTimer();
+      this.stopEdgePan();
       this.dragState = null;
       this.lastTapInfo = null;
       const [pA, pB] = Array.from(this.pointers.values());
@@ -268,39 +330,67 @@ export class MeasureCanvas {
     }
 
     if (this.mode === 'draw') {
-      // 判斷起點：若直接點到某既有節點則由該節點分支；否則若有啟用接續點則自動從上一條線終點接續
-      const nearNode = findNearestNode(worldPt, project, this.view, 28);
-      const nodeMap = getNodeMap(project);
-      let startNodeId = null;
-      let startWorld = worldPt;
-      let connectedFromActive = false;
-
+      // 方案二：按住既有端點立即拉出新牆；空白處滑動則為單指平移，長按空白 0.3s 才起筆另建新牆
+      const nearNode = findNearestNode(worldPt, project, this.view, NODE_DRAW_HIT_RADIUS_PX);
       if (nearNode) {
-        startNodeId = nearNode.node.id;
-        startWorld = { x: nearNode.node.x, y: nearNode.node.y };
-      } else if (this.store.activeNodeId && nodeMap.has(this.store.activeNodeId)) {
-        const activeNode = nodeMap.get(this.store.activeNodeId);
-        startNodeId = activeNode.id;
-        startWorld = { x: activeNode.x, y: activeNode.y };
-        connectedFromActive = true;
+        const startWorld = { x: nearNode.node.x, y: nearNode.node.y };
+        this.dragState = {
+          kind: 'draw',
+          pointerId: e.pointerId,
+          pointerType: e.pointerType,
+          downScreen: pt,
+          currentScreen: pt,
+          moved: false,
+          longPressed: false,
+          startNodeId: nearNode.node.id,
+          startWorld,
+          connectedFromActive: false,
+          previewEndWorld: startWorld,
+          snappedAngleDeg: 0,
+          previewLengthCm: 0,
+          snapEndNode: null
+        };
+        this.render();
+        return;
       }
 
-      this.dragState = {
-        kind: 'draw',
+      const pendingState = {
+        kind: 'draw-pending',
         pointerId: e.pointerId,
         pointerType: e.pointerType,
         downScreen: pt,
+        startScreen: pt,
+        lastScreen: pt,
         currentScreen: pt,
-        moved: false,
-        startNodeId,
-        startWorld,
-        connectedFromActive,
-        previewEndWorld: startWorld,
-        snappedAngleDeg: 0,
-        previewLengthCm: 0,
-        snapEndNode: null
+        worldPt,
+        moved: false
       };
-      this.render();
+      this.dragState = pendingState;
+      this.clearLongPressTimer();
+      this.longPressTimer = setTimeout(() => {
+        this.longPressTimer = null;
+        if (this.dragState !== pendingState || pendingState.moved) return;
+        try {
+          if (navigator && typeof navigator.vibrate === 'function') navigator.vibrate(18);
+        } catch (_) {}
+        this.dragState = {
+          kind: 'draw',
+          pointerId: pendingState.pointerId,
+          pointerType: pendingState.pointerType,
+          downScreen: pendingState.downScreen,
+          currentScreen: pendingState.currentScreen,
+          moved: false,
+          longPressed: true,
+          startNodeId: null,
+          startWorld: pendingState.worldPt,
+          connectedFromActive: false,
+          previewEndWorld: pendingState.worldPt,
+          snappedAngleDeg: 0,
+          previewLengthCm: 0,
+          snapEndNode: null
+        };
+        this.render();
+      }, LONG_PRESS_DRAW_MS);
       return;
     }
 
@@ -422,6 +512,27 @@ export class MeasureCanvas {
       return;
     }
 
+    if (this.dragState.kind === 'draw-pending') {
+      if (Math.hypot(pt.x - this.dragState.startScreen.x, pt.y - this.dragState.startScreen.y) > 6) {
+        // 長按尚未觸發即開始滑動：轉為 Google Maps 風格單指平移畫布
+        this.clearLongPressTimer();
+        const dx = pt.x - this.dragState.lastScreen.x;
+        const dy = pt.y - this.dragState.lastScreen.y;
+        this.dragState = {
+          kind: 'pan',
+          pointerId: this.dragState.pointerId,
+          downScreen: this.dragState.downScreen,
+          startScreen: this.dragState.startScreen,
+          lastScreen: pt,
+          moved: true
+        };
+        this.view.offsetX += dx;
+        this.view.offsetY += dy;
+        this.render();
+      }
+      return;
+    }
+
     if (this.dragState.kind === 'pan') {
       const dx = pt.x - this.dragState.lastScreen.x;
       const dy = pt.y - this.dragState.lastScreen.y;
@@ -438,97 +549,6 @@ export class MeasureCanvas {
     const dragDistPx = Math.hypot(pt.x - this.dragState.downScreen.x, pt.y - this.dragState.downScreen.y);
     if (dragDistPx > 12) this.dragState.moved = true;
     this.dragState.currentScreen = pt;
-
-    // 觸控時略微上移偏移游標，避免手指擋住準星（僅用於非連續滑動或檢核線瞄準）
-    const touchOffsetY = this.dragState.pointerType === 'touch' ? -28 : 0;
-    const project = this.store.project;
-
-    if (this.dragState.kind === 'draw' && this.dragState.moved) {
-      const angleSnap = project.settings.angleSnapDeg;
-
-      // 向量方向：若從螢幕任意處滑動以自動接續上一條線，取手指位移向量；若從節點處拉出，結果亦一致
-      let rawDxWorld;
-      let rawDyWorld;
-      let rawTargetWorld;
-
-      if (this.dragState.connectedFromActive) {
-        const downWorld = screenToWorld(this.dragState.downScreen, this.view);
-        const curWorld = screenToWorld(pt, this.view);
-        rawDxWorld = curWorld.x - downWorld.x;
-        rawDyWorld = curWorld.y - downWorld.y;
-        rawTargetWorld = {
-          x: this.dragState.startWorld.x + rawDxWorld,
-          y: this.dragState.startWorld.y + rawDyWorld
-        };
-      } else {
-        const aimedPt = { x: pt.x, y: pt.y + touchOffsetY };
-        rawTargetWorld = screenToWorld(aimedPt, this.view);
-        rawDxWorld = rawTargetWorld.x - this.dragState.startWorld.x;
-        rawDyWorld = rawTargetWorld.y - this.dragState.startWorld.y;
-      }
-
-      const rawLen = Math.hypot(rawDxWorld, rawDyWorld);
-      const rawDeg = radToDeg(Math.atan2(rawDyWorld, rawDxWorld));
-      const snappedDeg = snapAngleDeg(rawDeg, angleSnap);
-      const rad = degToRad(snappedDeg);
-
-      let previewEndWorld = {
-        x: this.dragState.startWorld.x + Math.cos(rad) * rawLen,
-        y: this.dragState.startWorld.y + Math.sin(rad) * rawLen
-      };
-      let snapEndNode = null;
-
-      // 檢查預覽終點或手指指向是否接近既有節點（支援閉合房間）
-      const nearEnd = findNearestNode(previewEndWorld, project, this.view, 26, this.dragState.startNodeId);
-      if (nearEnd) {
-        snapEndNode = nearEnd.node;
-        previewEndWorld = { x: nearEnd.node.x, y: nearEnd.node.y };
-        this.dragState.snappedAngleDeg = radToDeg(
-          Math.atan2(previewEndWorld.y - this.dragState.startWorld.y, previewEndWorld.x - this.dragState.startWorld.x)
-        );
-      } else {
-        this.dragState.snappedAngleDeg = snappedDeg;
-      }
-
-      this.dragState.previewEndWorld = previewEndWorld;
-      this.dragState.previewLengthCm = distance(this.dragState.startWorld, previewEndWorld);
-      this.dragState.snapEndNode = snapEndNode;
-      this.render();
-      return;
-    }
-
-    if ((this.dragState.kind === 'check' || this.dragState.kind === 'beam') && this.dragState.moved) {
-      const aimedPt = { x: pt.x, y: pt.y + touchOffsetY };
-      const worldPt = screenToWorld(aimedPt, this.view);
-      const angleSnap = project.settings.angleSnapDeg;
-      let endSnap = snapCheckEndpoint(worldPt, project, this.view, this.dragState.startSnap.anchor, angleSnap);
-
-      // 若畫外露梁未吸附牆角/牆線，自動依 45°/90° 吸附梁走向讓梁線保持垂直水平
-      if (this.dragState.kind === 'beam' && endSnap.snapKind === 'free' && angleSnap > 0) {
-        const s = this.dragState.startSnap.anchor;
-        const rawLen = Math.hypot(worldPt.x - s.x, worldPt.y - s.y);
-        const rawDeg = radToDeg(Math.atan2(worldPt.y - s.y, worldPt.x - s.x));
-        const snappedDeg = snapAngleDeg(rawDeg, angleSnap);
-        const rad = degToRad(snappedDeg);
-        endSnap = {
-          anchor: {
-            type: 'free',
-            nodeId: null,
-            segmentId: null,
-            t: null,
-            x: s.x + Math.cos(rad) * rawLen,
-            y: s.y + Math.sin(rad) * rawLen
-          },
-          snapKind: 'free',
-          label: `${snappedDeg}°`
-        };
-      }
-
-      this.dragState.endSnap = endSnap;
-      this.dragState.previewLengthCm = distance(this.dragState.startSnap.anchor, endSnap.anchor);
-      this.render();
-      return;
-    }
 
     if (this.dragState.kind === 'drag-furniture') {
       if (dragDistPx > 8) this.dragState.moved = true;
@@ -551,6 +571,7 @@ export class MeasureCanvas {
     }
 
     if (this.dragState.kind === 'place-furniture' && this.dragState.moved) {
+      const touchOffsetY = this.dragState.pointerType === 'touch' ? -28 : 0;
       const aimedPt = { x: pt.x, y: pt.y + touchOffsetY };
       const worldPt = screenToWorld(aimedPt, this.view);
       const s = this.dragState.startWorld;
@@ -564,7 +585,94 @@ export class MeasureCanvas {
       return;
     }
 
-    if (this.dragState.kind === 'ceiling_zone' && this.dragState.moved) {
+    if (this.updateDragPreviewGeometry(pt)) {
+      this.ensureEdgePanLoop();
+      this.render();
+    }
+  }
+
+  updateDragPreviewGeometry(pt) {
+    if (!this.dragState || !this.dragState.moved) return false;
+    const touchOffsetY = this.dragState.pointerType === 'touch' ? -28 : 0;
+    const project = this.store.project;
+
+    if (this.dragState.kind === 'draw') {
+      const angleSnap = project.settings.angleSnapDeg;
+      let rawDxWorld;
+      let rawDyWorld;
+
+      if (this.dragState.connectedFromActive) {
+        const downWorld = screenToWorld(this.dragState.downScreen, this.view);
+        const curWorld = screenToWorld(pt, this.view);
+        rawDxWorld = curWorld.x - downWorld.x;
+        rawDyWorld = curWorld.y - downWorld.y;
+      } else {
+        const aimedPt = { x: pt.x, y: pt.y + touchOffsetY };
+        const rawTargetWorld = screenToWorld(aimedPt, this.view);
+        rawDxWorld = rawTargetWorld.x - this.dragState.startWorld.x;
+        rawDyWorld = rawTargetWorld.y - this.dragState.startWorld.y;
+      }
+
+      const rawLen = Math.hypot(rawDxWorld, rawDyWorld);
+      const rawDeg = radToDeg(Math.atan2(rawDyWorld, rawDxWorld));
+      const snappedDeg = snapAngleDeg(rawDeg, angleSnap);
+      const rad = degToRad(snappedDeg);
+
+      let previewEndWorld = {
+        x: this.dragState.startWorld.x + Math.cos(rad) * rawLen,
+        y: this.dragState.startWorld.y + Math.sin(rad) * rawLen
+      };
+      let snapEndNode = null;
+
+      const nearEnd = findNearestNode(previewEndWorld, project, this.view, 26, this.dragState.startNodeId);
+      if (nearEnd) {
+        snapEndNode = nearEnd.node;
+        previewEndWorld = { x: nearEnd.node.x, y: nearEnd.node.y };
+        this.dragState.snappedAngleDeg = radToDeg(
+          Math.atan2(previewEndWorld.y - this.dragState.startWorld.y, previewEndWorld.x - this.dragState.startWorld.x)
+        );
+      } else {
+        this.dragState.snappedAngleDeg = snappedDeg;
+      }
+
+      this.dragState.previewEndWorld = previewEndWorld;
+      this.dragState.previewLengthCm = distance(this.dragState.startWorld, previewEndWorld);
+      this.dragState.snapEndNode = snapEndNode;
+      return true;
+    }
+
+    if (this.dragState.kind === 'check' || this.dragState.kind === 'beam') {
+      const aimedPt = { x: pt.x, y: pt.y + touchOffsetY };
+      const worldPt = screenToWorld(aimedPt, this.view);
+      const angleSnap = project.settings.angleSnapDeg;
+      let endSnap = snapCheckEndpoint(worldPt, project, this.view, this.dragState.startSnap.anchor, angleSnap);
+
+      if (this.dragState.kind === 'beam' && endSnap.snapKind === 'free' && angleSnap > 0) {
+        const s = this.dragState.startSnap.anchor;
+        const rawLen = Math.hypot(worldPt.x - s.x, worldPt.y - s.y);
+        const rawDeg = radToDeg(Math.atan2(worldPt.y - s.y, worldPt.x - s.x));
+        const snappedDeg = snapAngleDeg(rawDeg, angleSnap);
+        const rad = degToRad(snappedDeg);
+        endSnap = {
+          anchor: {
+            type: 'free',
+            nodeId: null,
+            segmentId: null,
+            t: null,
+            x: s.x + Math.cos(rad) * rawLen,
+            y: s.y + Math.sin(rad) * rawLen
+          },
+          snapKind: 'free',
+          label: `${snappedDeg}°`
+        };
+      }
+
+      this.dragState.endSnap = endSnap;
+      this.dragState.previewLengthCm = distance(this.dragState.startSnap.anchor, endSnap.anchor);
+      return true;
+    }
+
+    if (this.dragState.kind === 'ceiling_zone') {
       const aimedPt = { x: pt.x, y: pt.y + touchOffsetY };
       const worldPt = screenToWorld(aimedPt, this.view);
       const endSnap = snapCheckEndpoint(worldPt, project, this.view, null, 0);
@@ -578,8 +686,10 @@ export class MeasureCanvas {
         widthCm: Math.abs(ePt.x - s.x),
         depthCm: Math.abs(ePt.y - s.y)
       };
-      this.render();
+      return true;
     }
+
+    return false;
   }
 
   onPointerUp(e) {
@@ -589,6 +699,8 @@ export class MeasureCanvas {
     }
 
     if (!this.dragState || this.dragState.pointerId !== e.pointerId) return;
+    this.clearLongPressTimer();
+    this.stopEdgePan();
     const state = this.dragState;
     this.dragState = null;
 
@@ -600,6 +712,12 @@ export class MeasureCanvas {
       if (!state.moved) {
         this.zoomBy(1.5, state.anchorScreen);
       }
+      this.render();
+      return;
+    }
+
+    // 空白處長按起筆後未拖曳即放手：單純取消該次起筆，不誤觸開窗
+    if (state.kind === 'draw' && state.longPressed && !state.moved) {
       this.render();
       return;
     }
@@ -661,6 +779,8 @@ export class MeasureCanvas {
     this.pointers.delete(e.pointerId);
     if (this.pointers.size < 2) this.pinchState = null;
     if (this.dragState && this.dragState.pointerId === e.pointerId) {
+      this.clearLongPressTimer();
+      this.stopEdgePan();
       this.dragState = null;
     }
     this.render();
@@ -923,11 +1043,17 @@ export class MeasureCanvas {
 
       if (isActive && this.mode === 'draw') {
         ctx.beginPath();
-        ctx.arc(sp.x, sp.y, 13, 0, Math.PI * 2);
+        ctx.arc(sp.x, sp.y, 17, 0, Math.PI * 2);
         ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
         ctx.fill();
         ctx.lineWidth = 2;
         ctx.strokeStyle = '#38bdf8';
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, 11, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(125, 211, 252, 0.65)';
+        ctx.lineWidth = 1.2;
         ctx.stroke();
       }
 
@@ -956,6 +1082,18 @@ export class MeasureCanvas {
     if (this.dragState) {
       if (this.dragState.kind === 'one-finger-zoom') {
         this.drawOneFingerZoomOverlay(ctx, this.dragState);
+      } else if (this.dragState.kind === 'draw' && this.dragState.longPressed && !this.dragState.moved) {
+        const sp = worldToScreen(this.dragState.startWorld, this.view);
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, 18, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(251, 191, 36, 0.22)';
+        ctx.fill();
+        ctx.lineWidth = 2.2;
+        ctx.strokeStyle = '#fbbf24';
+        ctx.stroke();
+        this.drawFloatingTag(ctx, sp.x, sp.y - 34, '新起點已就緒 · 滑動拉出牆線', '#fbbf24');
+        ctx.restore();
       } else if (this.dragState.moved) {
         if (this.dragState.kind === 'draw') {
           this.drawWallPreview(ctx, this.dragState);
@@ -1021,11 +1159,11 @@ export class MeasureCanvas {
     ctx.save();
     ctx.textAlign = 'center';
     ctx.fillStyle = 'rgba(148, 163, 184, 0.72)';
-    ctx.font = '600 16px -apple-system, BlinkMacSystemFont, "Noto Sans TC", sans-serif';
-    ctx.fillText('在畫布上單指拖曳畫出第一條牆線', this.width / 2, this.height / 2 - 10);
-    ctx.font = '400 13px -apple-system, BlinkMacSystemFont, "Noto Sans TC", sans-serif';
+    ctx.font = '600 15.5px -apple-system, BlinkMacSystemFont, "Noto Sans TC", sans-serif';
+    ctx.fillText('空白處長按 0.3 秒拖曳可起筆畫第一條牆線', this.width / 2, this.height / 2 - 12);
+    ctx.font = '400 12.5px -apple-system, BlinkMacSystemFont, "Noto Sans TC", sans-serif';
     ctx.fillStyle = 'rgba(148, 163, 184, 0.56)';
-    ctx.fillText('點兩下按住上滑放大／下滑縮小 · 系統返回手勢即上一步', this.width / 2, this.height / 2 + 16);
+    ctx.fillText('空白處單指滑動＝平移 · 按住藍色牆角＝接續畫牆 · 雙擊上下滑＝縮放', this.width / 2, this.height / 2 + 15);
     ctx.restore();
   }
 

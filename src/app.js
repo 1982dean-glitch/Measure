@@ -818,7 +818,7 @@ class MeasureApp {
 
     this.el.btnDisconnect.addEventListener('click', () => {
       this.store.setActiveNode(null);
-      this.showToast('已斷開連續起點，下一條將建立新線段');
+      this.showToast('已清除接續亮圈；按住任一牆角或長按空白 0.3 秒可起筆');
     });
 
     this.el.btnLayersModal.addEventListener('click', () => this.openLayerModal());
@@ -1191,9 +1191,11 @@ class MeasureApp {
     this.el.btnSubBeam.textContent = beams.length > 0 ? `外露梁 (${beams.length})` : '外露梁';
 
     if (this.mode === 'draw') {
-      const connHint = this.store.activeNodeId ? '自動連接上一段' : '起筆建立新線';
       const angHint = angle > 0 ? `${angle}°吸附` : '自由角';
-      this.el.modeBadge.textContent = `畫牆線 · ${connHint} · ${angHint} · cm (0.0)`;
+      const drawHint = this.store.activeNodeId
+        ? '按牆角拖曳畫牆｜滑動空白平移｜長按空白另起新線'
+        : '長按空白 0.3s 起筆畫牆｜滑動空白平移';
+      this.el.modeBadge.textContent = `畫牆線 · ${drawHint} · ${angHint}`;
     } else if (this.mode === 'check') {
       this.el.modeBadge.textContent = '十字/對角檢核 · 拖曳兩端點或對牆輸入實測值';
     } else if (this.mode === 'furniture') {
