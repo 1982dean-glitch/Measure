@@ -1126,7 +1126,7 @@ class MeasureApp {
     this.el.btnAngleSnap.textContent = angle > 0 ? `角度 ${angle}°` : '自由角度';
     this.el.btnAngleSnap.classList.toggle('active', angle > 0);
 
-    const dw = p.settings.defaultWall || { thicknessCm: 15.0, offsetSide: 'right' };
+    const dw = p.settings.defaultWall || { thicknessCm: 12.0, offsetSide: 'right' };
     const thickLabel = dw.thicknessCm > 0
       ? `牆厚 ${Number.isInteger(dw.thicknessCm) ? dw.thicknessCm : formatCm(dw.thicknessCm)}cm`
       : '牆厚 單線';
@@ -1286,7 +1286,7 @@ class MeasureApp {
     this.keypadFreshReplace = true;
     this.resizeMode = 'shift_downstream';
 
-    const dw = this.store.project.settings.defaultWall || { thicknessCm: 15.0, offsetSide: 'right' };
+    const dw = this.store.project.settings.defaultWall || { thicknessCm: 12.0, offsetSide: 'right' };
     const isLow = Boolean(seg.isLowWall);
     const lowH = isLow && Number.isFinite(seg.wallHeightCm) && seg.wallHeightCm > 0 ? seg.wallHeightCm : 110;
     this.segWallDraft = seg.wall && seg.wall.thicknessCm > 0
@@ -1533,9 +1533,9 @@ class MeasureApp {
   // ==================== 牆厚設定輔助 ====================
 
   openWallDefaultModal() {
-    const dw = this.store.project.settings.defaultWall || { thicknessCm: 15.0, offsetSide: 'right' };
+    const dw = this.store.project.settings.defaultWall || { thicknessCm: 12.0, offsetSide: 'right' };
     this.globalWallDraft = {
-      thicknessCm: Number.isFinite(dw.thicknessCm) ? dw.thicknessCm : 15.0,
+      thicknessCm: Number.isFinite(dw.thicknessCm) ? dw.thicknessCm : 12.0,
       offsetSide: dw.offsetSide || 'right'
     };
     this.renderGlobalWallDraft();

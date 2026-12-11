@@ -76,7 +76,7 @@
           "type": "object",
           "description": "全域預設牆厚與偏移方向（thicknessCm 為 0 表示純單線）",
           "properties": {
-            "thicknessCm": { "type": "number", "minimum": 0, "default": 15.0 },
+            "thicknessCm": { "type": "number", "minimum": 0, "default": 12.0 },
             "offsetSide": { "type": "string", "enum": ["left", "right", "center"], "default": "right" }
           }
         }

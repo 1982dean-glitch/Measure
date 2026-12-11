@@ -190,6 +190,7 @@ input {
   padding: 6px 10px;
   border-radius: 10px;
   backdrop-filter: blur(6px);
+  max-width: calc(100vw - 110px);
 }
 
 .toast-banner {

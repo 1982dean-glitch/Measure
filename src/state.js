@@ -44,7 +44,7 @@ export function createEmptyProject(name = '新丈量空間') {
       minSegmentLengthCm: 1.0,
       maxCanvasRangeCm: 4000.0,
       defaultWall: {
-        thicknessCm: 15.0,
+        thicknessCm: 12.0,
         offsetSide: 'right'
       }
     },
@@ -82,7 +82,7 @@ export function createSampleProject() {
       minSegmentLengthCm: 1.0,
       maxCanvasRangeCm: 4000.0,
       defaultWall: {
-        thicknessCm: 15.0,
+        thicknessCm: 12.0,
         offsetSide: 'right'
       }
     },
@@ -410,7 +410,7 @@ export class MeasureStore {
   }
 
   setDefaultWall({ thicknessCm, offsetSide }) {
-    const cur = this.project.settings.defaultWall || { thicknessCm: 15.0, offsetSide: 'right' };
+    const cur = this.project.settings.defaultWall || { thicknessCm: 12.0, offsetSide: 'right' };
     const nextThickness = Number.isFinite(thicknessCm) ? Math.max(0, round1(thicknessCm)) : cur.thicknessCm;
     const nextSide = offsetSide || cur.offsetSide || 'right';
     this.project.settings.defaultWall = {
