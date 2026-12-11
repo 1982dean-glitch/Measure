@@ -220,6 +220,64 @@ input {
   color: var(--accent);
 }
 
+.hud-top-right {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.hud-btn.voice-rec-btn.recording {
+  border-color: var(--danger);
+  background: rgba(248, 113, 113, 0.28);
+  color: #fee2e2;
+  animation: voicePulse 1.1s infinite;
+}
+
+.hud-btn.danger-hud {
+  border-color: rgba(248, 113, 113, 0.5);
+  color: #fecaca;
+}
+
+.submode-bar {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(13, 19, 26, 0.92);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(8px);
+  z-index: 10;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+}
+
+.submode-pill {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.submode-pill.active {
+  background: rgba(56, 189, 248, 0.2);
+  border-color: rgba(56, 189, 248, 0.6);
+  color: #e0f2fe;
+}
+
 .scale-hud {
   position: absolute;
   left: 12px;
@@ -581,6 +639,17 @@ input {
   color: var(--accent);
 }
 
+.add-opening-btn.furn-btn {
+  border-color: rgba(251, 191, 36, 0.65);
+  background: rgba(251, 191, 36, 0.16);
+  color: #fde68a;
+}
+
+.wall-side-mini.wrap-mini {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
 .cross-wall-toggle {
   width: 100%;
   display: flex;
@@ -637,6 +706,18 @@ input {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
+}
+
+.three-col-inputs {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 8px;
+}
+
+.voice-audio-player {
+  width: 100%;
+  height: 40px;
+  border-radius: 8px;
 }
 
 .field-label {

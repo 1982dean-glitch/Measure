@@ -15,6 +15,8 @@ import {
   findNearestCheckLine,
   findNearestBeam,
   findNearestCeilingZone,
+  findNearestFurniture,
+  findNearestVoicePin,
   evaluateCheckLine,
   snapCheckEndpoint,
   detectWallCrossing,
@@ -22,6 +24,7 @@ import {
   computeWallGeometries,
   computeOpeningGeometries,
   computeBeamGeometries,
+  getFurnitureCorners,
   computeProjectBounds,
   chooseGridStepCm
 } from './geometry.js';
@@ -294,6 +297,46 @@ export class MeasureCanvas {
       return;
     }
 
+    if (this.mode === 'furniture') {
+      const hitFurn = findNearestFurniture(worldPt, project, this.view, 18);
+      if (hitFurn) {
+        this.dragState = {
+          kind: 'drag-furniture',
+          pointerId: e.pointerId,
+          downScreen: pt,
+          moved: false,
+          furnitureId: hitFurn.furniture.id,
+          startX: hitFurn.furniture.x,
+          startY: hitFurn.furniture.y,
+          grabWorld: worldPt,
+          historyPushed: false
+        };
+      } else {
+        this.dragState = {
+          kind: 'place-furniture',
+          pointerId: e.pointerId,
+          pointerType: e.pointerType,
+          downScreen: pt,
+          moved: false,
+          startWorld: worldPt,
+          rect: { x: worldPt.x, y: worldPt.y, widthCm: 0, depthCm: 0 }
+        };
+      }
+      this.render();
+      return;
+    }
+
+    if (this.mode === 'voice_pin') {
+      this.dragState = {
+        kind: 'voice_pin',
+        pointerId: e.pointerId,
+        downScreen: pt,
+        moved: false,
+        worldPt
+      };
+      return;
+    }
+
     if (this.mode === 'ceiling_zone') {
       const startSnap = snapCheckEndpoint(worldPt, project, this.view, null, 0);
       this.dragState = {
@@ -463,6 +506,40 @@ export class MeasureCanvas {
       return;
     }
 
+    if (this.dragState.kind === 'drag-furniture') {
+      if (dragDistPx > 8) this.dragState.moved = true;
+      if (this.dragState.moved) {
+        if (!this.dragState.historyPushed) {
+          this.store.pushHistory();
+          this.dragState.historyPushed = true;
+        }
+        const curWorld = screenToWorld(pt, this.view);
+        const dx = curWorld.x - this.dragState.grabWorld.x;
+        const dy = curWorld.y - this.dragState.grabWorld.y;
+        this.store.updateFurniture(
+          this.dragState.furnitureId,
+          { x: this.dragState.startX + dx, y: this.dragState.startY + dy },
+          { recordHistory: false }
+        );
+        this.render();
+      }
+      return;
+    }
+
+    if (this.dragState.kind === 'place-furniture' && this.dragState.moved) {
+      const aimedPt = { x: pt.x, y: pt.y + touchOffsetY };
+      const worldPt = screenToWorld(aimedPt, this.view);
+      const s = this.dragState.startWorld;
+      this.dragState.rect = {
+        x: (s.x + worldPt.x) / 2,
+        y: (s.y + worldPt.y) / 2,
+        widthCm: Math.abs(worldPt.x - s.x),
+        depthCm: Math.abs(worldPt.y - s.y)
+      };
+      this.render();
+      return;
+    }
+
     if (this.dragState.kind === 'ceiling_zone' && this.dragState.moved) {
       const aimedPt = { x: pt.x, y: pt.y + touchOffsetY };
       const worldPt = screenToWorld(aimedPt, this.view);
@@ -547,6 +624,10 @@ export class MeasureCanvas {
       if (this.cb && this.cb.onFinishDrawCeilingZone) {
         this.cb.onFinishDrawCeilingZone(state.rect);
       }
+    } else if (state.kind === 'place-furniture' && state.rect.widthCm >= 10 && state.rect.depthCm >= 10) {
+      if (this.cb && this.cb.onPlaceFurnitureBox) {
+        this.cb.onPlaceFurnitureBox(state.rect);
+      }
     }
 
     this.render();
@@ -564,6 +645,29 @@ export class MeasureCanvas {
   handleTap(worldPt) {
     const project = this.store.project;
 
+    // 優先檢查是否點到現場錄音圖釘（位置標記點）
+    const hitPin = findNearestVoicePin(worldPt, project, this.view, 22);
+    if (hitPin) {
+      this.store.selectedVoiceNoteId = hitPin.voiceNote.id;
+      this.store.selectedSegmentId = null;
+      this.store.selectedCheckLineId = null;
+      this.store.selectedBeamId = null;
+      this.store.selectedCeilingZoneId = null;
+      this.store.selectedFurnitureId = null;
+      if (this.cb && this.cb.onSelectVoicePin) {
+        this.cb.onSelectVoicePin(hitPin.voiceNote);
+      }
+      return true;
+    }
+
+    // 錄音圖釘擺放模式：在畫布任一點一下即落點
+    if (this.mode === 'voice_pin') {
+      if (this.cb && this.cb.onPlaceVoicePinAt) {
+        this.cb.onPlaceVoicePinAt(worldPt);
+      }
+      return true;
+    }
+
     // 若在檢核模式或開啟顯示檢核線，先檢查是否點到檢核線
     if (this.showCheckLines) {
       const hitCheck = findNearestCheckLine(worldPt, project, this.view, 22);
@@ -572,6 +676,7 @@ export class MeasureCanvas {
         this.store.selectedSegmentId = null;
         this.store.selectedBeamId = null;
         this.store.selectedCeilingZoneId = null;
+        this.store.selectedFurnitureId = null;
         if (this.cb && this.cb.onSelectCheckLine) {
           this.cb.onSelectCheckLine(hitCheck.checkLine);
         }
@@ -586,6 +691,7 @@ export class MeasureCanvas {
       this.store.selectedSegmentId = null;
       this.store.selectedCheckLineId = null;
       this.store.selectedCeilingZoneId = null;
+      this.store.selectedFurnitureId = null;
       if (this.cb && this.cb.onSelectBeam) {
         this.cb.onSelectBeam(hitBeam.beam);
       }
@@ -611,8 +717,23 @@ export class MeasureCanvas {
       this.store.selectedCheckLineId = null;
       this.store.selectedBeamId = null;
       this.store.selectedCeilingZoneId = null;
+      this.store.selectedFurnitureId = null;
       if (this.cb && this.cb.onSelectSegment) {
         this.cb.onSelectSegment(hitSeg.segment);
+      }
+      return true;
+    }
+
+    // 檢查是否點到簡易家具／固定櫃
+    const hitFurn = findNearestFurniture(worldPt, project, this.view, 18);
+    if (hitFurn) {
+      this.store.selectedFurnitureId = hitFurn.furniture.id;
+      this.store.selectedSegmentId = null;
+      this.store.selectedCheckLineId = null;
+      this.store.selectedBeamId = null;
+      this.store.selectedCeilingZoneId = null;
+      if (this.cb && this.cb.onSelectFurniture) {
+        this.cb.onSelectFurniture(hitFurn.furniture);
       }
       return true;
     }
@@ -624,8 +745,17 @@ export class MeasureCanvas {
       this.store.selectedSegmentId = null;
       this.store.selectedCheckLineId = null;
       this.store.selectedBeamId = null;
+      this.store.selectedFurnitureId = null;
       if (this.cb && this.cb.onSelectCeilingZone) {
         this.cb.onSelectCeilingZone(hitZone);
+      }
+      return true;
+    }
+
+    // 家具模式點空白處：直接開啟放置彈窗定位於該點
+    if (this.mode === 'furniture') {
+      if (this.cb && this.cb.onPlaceFurnitureAt) {
+        this.cb.onPlaceFurnitureAt(worldPt);
       }
       return true;
     }
@@ -635,6 +765,7 @@ export class MeasureCanvas {
     this.store.selectedCheckLineId = null;
     this.store.selectedBeamId = null;
     this.store.selectedCeilingZoneId = null;
+    this.store.selectedFurnitureId = null;
     return false;
   }
 
@@ -667,6 +798,13 @@ export class MeasureCanvas {
     for (const z of ceilingZones) {
       const isSelected = z.id === this.store.selectedCeilingZoneId;
       this.drawCeilingZone(ctx, z, isSelected);
+    }
+
+    // 3c. 繪製簡易家具／固定櫃體（活動家具虛線青綠框、固定家具實線amber對角框）
+    const furnitureList = (project.extensions && project.extensions.furniture) || [];
+    for (const f of furnitureList) {
+      const isSelected = f.id === this.store.selectedFurnitureId;
+      this.drawFurnitureItem(ctx, f, isSelected);
     }
 
     // 4. 繪製牆厚雙線體（含相鄰轉角自動斜接）
@@ -767,6 +905,16 @@ export class MeasureCanvas {
       ctx.stroke();
     }
 
+    // 6b. 繪製現場錄音圖釘標記
+    const voiceNotes = (project.extensions && project.extensions.voiceNotes) || [];
+    let pinIndex = 0;
+    for (const vn of voiceNotes) {
+      if (!vn || !vn.pin || !Number.isFinite(vn.pin.x) || !Number.isFinite(vn.pin.y)) continue;
+      pinIndex += 1;
+      const isSelected = vn.id === this.store.selectedVoiceNoteId;
+      this.drawVoicePin(ctx, vn, pinIndex, isSelected);
+    }
+
     // 7. 繪製拖曳預覽與手勢視覺回饋
     if (this.dragState) {
       if (this.dragState.kind === 'one-finger-zoom') {
@@ -780,6 +928,8 @@ export class MeasureCanvas {
           this.drawBeamPreview(ctx, this.dragState);
         } else if (this.dragState.kind === 'ceiling_zone') {
           this.drawCeilingZonePreview(ctx, this.dragState);
+        } else if (this.dragState.kind === 'place-furniture') {
+          this.drawFurniturePreview(ctx, this.dragState);
         }
       }
     }
@@ -1312,6 +1462,142 @@ export class MeasureCanvas {
 
     const info = `外露梁 · 長 ${formatCm(state.previewLengthCm)} cm (${state.endSnap.label})`;
     this.drawFloatingTag(ctx, s2.x, s2.y - 26, info, '#60a5fa');
+    ctx.restore();
+  }
+
+  drawFurnitureItem(ctx, item, isSelected) {
+    const corners = getFurnitureCorners(item).map((pt) => worldToScreen(pt, this.view));
+    const center = worldToScreen({ x: item.x, y: item.y }, this.view);
+    const isFixed = item.kind === 'fixed';
+
+    const strokeColor = isSelected ? '#38bdf8' : isFixed ? '#fbbf24' : '#34d399';
+    const fillColor = isSelected
+      ? 'rgba(56, 189, 248, 0.22)'
+      : isFixed
+        ? 'rgba(251, 191, 36, 0.14)'
+        : 'rgba(52, 211, 153, 0.12)';
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(corners[0].x, corners[0].y);
+    ctx.lineTo(corners[1].x, corners[1].y);
+    ctx.lineTo(corners[2].x, corners[2].y);
+    ctx.lineTo(corners[3].x, corners[3].y);
+    ctx.closePath();
+    ctx.fillStyle = fillColor;
+    ctx.fill();
+
+    if (!isFixed) ctx.setLineDash([6, 4]);
+    ctx.lineWidth = isSelected ? 2.4 : 1.7;
+    ctx.strokeStyle = strokeColor;
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 固定家具／系統櫃：補繪一條對角線以便現場與平立面圖即時辨識
+    if (isFixed) {
+      ctx.beginPath();
+      ctx.moveTo(corners[0].x, corners[0].y);
+      ctx.lineTo(corners[2].x, corners[2].y);
+      ctx.lineWidth = 1.1;
+      ctx.strokeStyle = isSelected ? 'rgba(56, 189, 248, 0.55)' : 'rgba(251, 191, 36, 0.48)';
+      ctx.stroke();
+    }
+
+    const wPx = Math.hypot(corners[1].x - corners[0].x, corners[1].y - corners[0].y);
+    const dPx = Math.hypot(corners[3].x - corners[0].x, corners[3].y - corners[0].y);
+    if (Math.max(wPx, dPx) >= 24) {
+      const hPart = Number.isFinite(item.heightCm) && item.heightCm > 0 ? ` H${formatCm(item.heightCm)}` : '';
+      const label = `${item.name} ${formatCm(item.widthCm)}×${formatCm(item.depthCm)}${hPart}`;
+      // 沿長邊方向排字（螢幕角度 Y 向下，故取 corners[0]->corners[1] 或 corners[0]->corners[3]）
+      const pStart = wPx >= dPx ? corners[0] : corners[0];
+      const pEnd = wPx >= dPx ? corners[1] : corners[3];
+      let angle = Math.atan2(pEnd.y - pStart.y, pEnd.x - pStart.x);
+      if (angle > Math.PI / 2 || angle <= -Math.PI / 2) angle += Math.PI;
+
+      ctx.save();
+      ctx.translate(center.x, center.y);
+      ctx.rotate(angle);
+      ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "Noto Sans TC", sans-serif';
+      const textW = ctx.measureText(label).width;
+      const boxW = textW + 10;
+      const boxH = 18;
+      ctx.fillStyle = 'rgba(13, 19, 26, 0.86)';
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = 1;
+      this.roundRect(ctx, -boxW / 2, -boxH / 2, boxW, boxH, 5);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = isFixed ? '#fde68a' : '#a7f3d0';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, 0, 0.5);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  drawFurniturePreview(ctx, state) {
+    const r = state.rect;
+    if (!r || r.widthCm < 2 || r.depthCm < 2) return;
+    const fakeItem = { x: r.x, y: r.y, widthCm: r.widthCm, depthCm: r.depthCm, angleDeg: 0 };
+    const corners = getFurnitureCorners(fakeItem).map((pt) => worldToScreen(pt, this.view));
+    const center = worldToScreen({ x: r.x, y: r.y }, this.view);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(corners[0].x, corners[0].y);
+    ctx.lineTo(corners[1].x, corners[1].y);
+    ctx.lineTo(corners[2].x, corners[2].y);
+    ctx.lineTo(corners[3].x, corners[3].y);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(52, 211, 153, 0.16)';
+    ctx.fill();
+    ctx.setLineDash([5, 4]);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#34d399';
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    this.drawFloatingTag(ctx, center.x, center.y - 20, `${formatCm(r.widthCm)} × ${formatCm(r.depthCm)} cm`, '#34d399');
+    ctx.restore();
+  }
+
+  drawVoicePin(ctx, vn, pinIndex, isSelected) {
+    const sp = worldToScreen(vn.pin, this.view);
+    const sec = Math.round(Number(vn.durationSec) || 0);
+    const durTag = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+    const shortTitle = vn.title.length > 10 ? `${vn.title.slice(0, 10)}…` : vn.title;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(sp.x, sp.y, isSelected ? 15 : 13, 0, Math.PI * 2);
+    ctx.fillStyle = isSelected ? 'rgba(56, 189, 248, 0.94)' : 'rgba(244, 63, 94, 0.92)';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#f8fafc';
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 12px -apple-system, BlinkMacSystemFont, "Noto Sans TC", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('🎙', sp.x, sp.y + 0.5);
+
+    // 標示小標籤於圖釘下方
+    const pillText = `#${pinIndex} ${shortTitle} (${durTag})`;
+    ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "Noto Sans TC", sans-serif';
+    const pw = ctx.measureText(pillText).width + 10;
+    const ph = 17;
+    ctx.fillStyle = 'rgba(13, 19, 26, 0.9)';
+    ctx.strokeStyle = isSelected ? '#38bdf8' : 'rgba(244, 63, 94, 0.75)';
+    ctx.lineWidth = 1;
+    this.roundRect(ctx, sp.x - pw / 2, sp.y + 16, pw, ph, 5);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffe4e6';
+    ctx.fillText(pillText, sp.x, sp.y + 24.5);
     ctx.restore();
   }
 

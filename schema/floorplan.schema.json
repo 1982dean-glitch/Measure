@@ -244,7 +244,49 @@
         "furniture": {
           "type": "array",
           "default": [],
-          "description": "[未來擴充] 現有家具清單"
+          "description": "簡易家具／固定櫃體配置（活動家具 A-FURN、固定家具 A-CABN）",
+          "items": {
+            "type": "object",
+            "required": ["id", "kind", "name", "x", "y", "widthCm", "depthCm"],
+            "properties": {
+              "id": { "type": "string" },
+              "kind": { "type": "string", "enum": ["movable", "fixed"], "default": "movable" },
+              "name": { "type": "string", "default": "家具" },
+              "x": { "type": "number" },
+              "y": { "type": "number" },
+              "widthCm": { "type": "number", "exclusiveMinimum": 0, "maximum": 3000 },
+              "depthCm": { "type": "number", "exclusiveMinimum": 0, "maximum": 3000 },
+              "heightCm": { "type": ["number", "null"], "default": null },
+              "angleDeg": { "type": "number", "default": 0 },
+              "note": { "type": "string", "default": "" },
+              "layer": { "type": "string", "default": "A-FURN" }
+            }
+          }
+        },
+        "voiceNotes": {
+          "type": "array",
+          "default": [],
+          "description": "現場離線錄音記事中繼資料（音檔本體儲存於瀏覽器 IndexedDB）",
+          "items": {
+            "type": "object",
+            "required": ["id", "audioId", "title"],
+            "properties": {
+              "id": { "type": "string" },
+              "audioId": { "type": "string" },
+              "title": { "type": "string" },
+              "durationSec": { "type": "number", "minimum": 0, "default": 0 },
+              "mimeType": { "type": "string", "default": "audio/webm" },
+              "createdAt": { "type": "string" },
+              "pin": {
+                "type": ["object", "null"],
+                "default": null,
+                "properties": {
+                  "x": { "type": "number" },
+                  "y": { "type": "number" }
+                }
+              }
+            }
+          }
         },
         "ceilings": {
           "type": "array",

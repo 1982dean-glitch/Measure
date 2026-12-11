@@ -1400,6 +1400,22 @@ export function computeProjectBounds(project) {
     maxX = Math.max(maxX, z.x, z.x + z.widthCm);
     maxY = Math.max(maxY, z.y, z.y + z.depthCm);
   }
+  for (const f of (project.extensions && project.extensions.furniture) || []) {
+    for (const pt of getFurnitureCorners(f)) {
+      minX = Math.min(minX, pt.x);
+      minY = Math.min(minY, pt.y);
+      maxX = Math.max(maxX, pt.x);
+      maxY = Math.max(maxY, pt.y);
+    }
+  }
+  for (const v of (project.extensions && project.extensions.voiceNotes) || []) {
+    if (v && v.pin && Number.isFinite(v.pin.x) && Number.isFinite(v.pin.y)) {
+      minX = Math.min(minX, v.pin.x);
+      minY = Math.min(minY, v.pin.y);
+      maxX = Math.max(maxX, v.pin.x);
+      maxY = Math.max(maxY, v.pin.y);
+    }
+  }
 
   if (!Number.isFinite(minX)) return null;
   return { minX, minY, maxX, maxY, width: maxX - minX, height: maxY - minY };
@@ -1667,4 +1683,136 @@ export function calibrateCornerByTriangle(project, candidate) {
     movedCount: shiftSet.size,
     affectedOthers
   };
+}
+
+// ==================== 簡易家具／固定櫃幾何計算與命中檢測 ====================
+
+export function getFurnitureCorners(item) {
+  const cx = Number(item && item.x) || 0;
+  const cy = Number(item && item.y) || 0;
+  const hw = Math.max(1, Number(item && item.widthCm) || 60) / 2;
+  const hd = Math.max(1, Number(item && item.depthCm) || 40) / 2;
+  const rad = degToRad(Number(item && item.angleDeg) || 0);
+  const ux = Math.cos(rad);
+  const uy = Math.sin(rad);
+  const nx = -uy;
+  const ny = ux;
+
+  const toWorld = (lx, ly) => ({
+    x: cx + ux * lx + nx * ly,
+    y: cy + uy * lx + ny * ly
+  });
+
+  return [
+    toWorld(-hw, -hd),
+    toWorld(hw, -hd),
+    toWorld(hw, hd),
+    toWorld(-hw, hd)
+  ];
+}
+
+// 計算靠牆貼齊後的家具中心點與對齊角度（緊貼牆面不含牆厚本身）
+export function computeWallAttachedFurniturePose({
+  segment,
+  nodeMap,
+  align = 'center',
+  wallSide = 'left',
+  offsetCm = 0,
+  widthCm,
+  depthCm
+}) {
+  const ep = getSegmentEndpoints(segment, nodeMap);
+  if (!ep) return null;
+  const segLen = distance(ep.p1, ep.p2);
+  if (segLen < 1e-6) return null;
+
+  const ux = (ep.p2.x - ep.p1.x) / segLen;
+  const uy = (ep.p2.y - ep.p1.y) / segLen;
+  const nx = -uy;
+  const ny = ux;
+
+  const wallRange = getWallOffsetRange(segment.wall);
+  const dPos = wallRange ? wallRange.dPos : 0;
+  const dNeg = wallRange ? wallRange.dNeg : 0;
+
+  const safeOff = Math.max(0, Number(offsetCm) || 0);
+  const w = Math.max(5, Number(widthCm) || 60);
+  const d = Math.max(5, Number(depthCm) || 40);
+
+  let sCenter = segLen / 2;
+  if (align === 'start') {
+    sCenter = safeOff + w / 2;
+  } else if (align === 'end') {
+    sCenter = segLen - safeOff - w / 2;
+  }
+
+  const nCenter = wallSide === 'right' ? dNeg - d / 2 : dPos + d / 2;
+  return {
+    x: round1(ep.p1.x + ux * sCenter + nx * nCenter),
+    y: round1(ep.p1.y + uy * sCenter + ny * nCenter),
+    angleDeg: normalizeDeg(radToDeg(Math.atan2(uy, ux)))
+  };
+}
+
+// 尋找螢幕半徑內最近的家具（點在矩形內部優先，多個重疊時優先較小或較晚建立者）
+export function findNearestFurniture(worldPt, project, view, thresholdPx = 18) {
+  const list = (project.extensions && project.extensions.furniture) || [];
+  if (list.length === 0) return null;
+  const maxWorldDist = thresholdPx / view.scale;
+
+  let best = null;
+  let bestDist = maxWorldDist;
+  let bestArea = Infinity;
+
+  for (let i = list.length - 1; i >= 0; i--) {
+    const f = list[i];
+    const rad = degToRad(Number(f.angleDeg) || 0);
+    const ux = Math.cos(rad);
+    const uy = Math.sin(rad);
+    const nx = -uy;
+    const ny = ux;
+    const dx = worldPt.x - f.x;
+    const dy = worldPt.y - f.y;
+    const lx = dx * ux + dy * uy;
+    const ly = dx * nx + dy * ny;
+    const hw = Math.max(1, Number(f.widthCm) || 60) / 2;
+    const hd = Math.max(1, Number(f.depthCm) || 40) / 2;
+    const ex = Math.max(0, Math.abs(lx) - hw);
+    const ey = Math.max(0, Math.abs(ly) - hd);
+    const dist = Math.hypot(ex, ey);
+    const area = hw * hd * 4;
+
+    if (dist <= bestDist) {
+      if (dist === 0 && bestDist === 0) {
+        if (area < bestArea) {
+          best = f;
+          bestArea = area;
+        }
+      } else if (dist < bestDist || best === null) {
+        best = f;
+        bestDist = dist;
+        bestArea = area;
+      }
+    }
+  }
+
+  return best ? { furniture: best, dist: bestDist } : null;
+}
+
+// 尋找點擊的現場錄音圖釘
+export function findNearestVoicePin(worldPt, project, view, thresholdPx = 22) {
+  const list = (project.extensions && project.extensions.voiceNotes) || [];
+  const maxWorldDist = thresholdPx / view.scale;
+  let best = null;
+  let bestDist = maxWorldDist;
+  for (let i = list.length - 1; i >= 0; i--) {
+    const vn = list[i];
+    if (!vn || !vn.pin || !Number.isFinite(vn.pin.x) || !Number.isFinite(vn.pin.y)) continue;
+    const d = distance(worldPt, vn.pin);
+    if (d <= bestDist) {
+      bestDist = d;
+      best = vn;
+    }
+  }
+  return best ? { voiceNote: best, dist: bestDist } : null;
 }

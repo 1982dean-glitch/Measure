@@ -13,8 +13,16 @@ import {
   getFloorLevelCm,
   evaluateMathExpression,
   findTriangulationCandidates,
-  detectWallCrossing
+  detectWallCrossing,
+  getNodeMap,
+  computeWallAttachedFurniturePose
 } from './geometry.js';
+import {
+  saveAudioBlob,
+  getAudioRecord,
+  pickSupportedAudioMimeType,
+  getAudioFileExtension
+} from './audioStore.js';
 import { MeasureStore } from './state.js';
 import { MeasureCanvas } from './canvas.js';
 import { generateDxf, downloadTextFile, buildExportFilename } from './dxf.js';
@@ -26,9 +34,22 @@ const VOICE_AUTO_KEY = 'measure_voice_auto_v1';
 class MeasureApp {
   constructor() {
     this.store = new MeasureStore();
-    this.mode = 'draw'; // 'draw' | 'check' | 'pan'
+    this.mode = 'draw'; // 'draw' | 'check' | 'beam' | 'furniture' | 'ceiling_zone' | 'voice_pin' | 'pan'
+    this.objectSubMode = 'furniture'; // 'furniture' | 'beam'
+    this.listTab = 'checks'; // 'checks' | 'furniture' | 'voice'
     this.showCheckLines = true;
     this.toastTimer = null;
+
+    // 家具與離線錄音記事草稿狀態
+    this.furnDraft = null;
+    this.voiceMemoDraft = null;
+    this.pendingVoicePinNoteId = null;
+    this.mediaRecorder = null;
+    this.mediaStream = null;
+    this.recordingChunks = [];
+    this.recordingTimer = null;
+    this.recordingStartedAt = 0;
+    this.recordingCanceled = false;
 
     // 鍵盤彈窗與雙軌語音狀態
     this.keypadCtx = null; // { kind: 'new-seg'|'edit-seg'|'new-check'|'edit-check', ... }
@@ -72,6 +93,12 @@ class MeasureApp {
       btnCeilingBase: document.getElementById('btnCeilingBase'),
       btnDisconnect: document.getElementById('btnDisconnect'),
       btnToggleChecks: document.getElementById('btnToggleChecks'),
+      btnRecordVoice: document.getElementById('btnRecordVoice'),
+      btnCancelRecord: document.getElementById('btnCancelRecord'),
+      btnOpenVoiceList: document.getElementById('btnOpenVoiceList'),
+      objectSubBar: document.getElementById('objectSubBar'),
+      btnSubFurniture: document.getElementById('btnSubFurniture'),
+      btnSubBeam: document.getElementById('btnSubBeam'),
       scaleLabel: document.getElementById('scaleLabel'),
       scaleBar: document.getElementById('scaleBar'),
       btnZoomIn: document.getElementById('btnZoomIn'),
@@ -101,6 +128,7 @@ class MeasureApp {
       segWallHeightInput: document.getElementById('segWallHeightInput'),
       btnBranchWall: document.getElementById('btnBranchWall'),
       btnAddOpening: document.getElementById('btnAddOpening'),
+      btnAddWallFurniture: document.getElementById('btnAddWallFurniture'),
       segOpeningsList: document.getElementById('segOpeningsList'),
       branchMetaBox: document.getElementById('branchMetaBox'),
       branchAnchorLabel: document.getElementById('branchAnchorLabel'),
@@ -187,12 +215,58 @@ class MeasureApp {
       btnKeypadZeroPad: document.getElementById('btnKeypadZeroPad'),
       btnKeypadConfirm: document.getElementById('btnKeypadConfirm'),
 
-      // 檢核表抽屜
+      // 檢核線 / 家具 / 錄音記事 整合清單抽屜
       checkListModal: document.getElementById('checkListModal'),
+      listDrawerTitle: document.getElementById('listDrawerTitle'),
+      listDrawerSub: document.getElementById('listDrawerSub'),
+      listDrawerTabGroup: document.getElementById('listDrawerTabGroup'),
       btnCloseCheckList: document.getElementById('btnCloseCheckList'),
       checkSummaryBar: document.getElementById('checkSummaryBar'),
       checkListContainer: document.getElementById('checkListContainer'),
       btnAddCheckFromList: document.getElementById('btnAddCheckFromList'),
+
+      // 簡易家具／固定櫃彈窗
+      furnitureModal: document.getElementById('furnitureModal'),
+      furnModalTitle: document.getElementById('furnModalTitle'),
+      furnModalSub: document.getElementById('furnModalSub'),
+      btnCloseFurnitureModal: document.getElementById('btnCloseFurnitureModal'),
+      furnKindGroup: document.getElementById('furnKindGroup'),
+      furnPresetTags: document.getElementById('furnPresetTags'),
+      furnNameInput: document.getElementById('furnNameInput'),
+      furnNoteInput: document.getElementById('furnNoteInput'),
+      furnWidthInput: document.getElementById('furnWidthInput'),
+      furnDepthInput: document.getElementById('furnDepthInput'),
+      furnHeightInput: document.getElementById('furnHeightInput'),
+      furnWallAttachBox: document.getElementById('furnWallAttachBox'),
+      furnWallAlignGroup: document.getElementById('furnWallAlignGroup'),
+      furnWallOffsetRow: document.getElementById('furnWallOffsetRow'),
+      furnWallOffsetInput: document.getElementById('furnWallOffsetInput'),
+      furnWallSideGroup: document.getElementById('furnWallSideGroup'),
+      furnAngleBox: document.getElementById('furnAngleBox'),
+      furnAngleInput: document.getElementById('furnAngleInput'),
+      btnFurnRotM45: document.getElementById('btnFurnRotM45'),
+      btnFurnRotP45: document.getElementById('btnFurnRotP45'),
+      btnFurnRotP90: document.getElementById('btnFurnRotP90'),
+      btnFurnRot0: document.getElementById('btnFurnRot0'),
+      btnSaveFurniture: document.getElementById('btnSaveFurniture'),
+      furnEditActionsRow: document.getElementById('furnEditActionsRow'),
+      btnDuplicateFurniture: document.getElementById('btnDuplicateFurniture'),
+      btnDeleteFurniture: document.getElementById('btnDeleteFurniture'),
+
+      // 現場錄音記事彈窗
+      voiceMemoModal: document.getElementById('voiceMemoModal'),
+      voiceMemoTitleHead: document.getElementById('voiceMemoTitleHead'),
+      voiceMemoSubHead: document.getElementById('voiceMemoSubHead'),
+      btnCloseVoiceMemoModal: document.getElementById('btnCloseVoiceMemoModal'),
+      voiceAudioPlayer: document.getElementById('voiceAudioPlayer'),
+      voiceQuickTags: document.getElementById('voiceQuickTags'),
+      voiceTitleInput: document.getElementById('voiceTitleInput'),
+      voicePinStatusLabel: document.getElementById('voicePinStatusLabel'),
+      btnUnpinVoice: document.getElementById('btnUnpinVoice'),
+      btnPinVoiceOnCanvas: document.getElementById('btnPinVoiceOnCanvas'),
+      btnSaveVoiceMemo: document.getElementById('btnSaveVoiceMemo'),
+      btnDownloadVoiceAudio: document.getElementById('btnDownloadVoiceAudio'),
+      btnDeleteVoiceMemo: document.getElementById('btnDeleteVoiceMemo'),
 
       // 專案管理抽屜
       projectModal: document.getElementById('projectModal'),
@@ -240,6 +314,21 @@ class MeasureApp {
       },
       onSelectCeilingZone: (zone) => {
         this.openKeypadForEditCeilingZone(zone);
+      },
+      onPlaceFurnitureAt: (worldPt) => {
+        this.openFurnitureModalForCanvasPoint(worldPt);
+      },
+      onPlaceFurnitureBox: (rect) => {
+        this.openFurnitureModalForBox(rect);
+      },
+      onSelectFurniture: (furn) => {
+        this.openFurnitureModalForEdit(furn);
+      },
+      onSelectVoicePin: (vn) => {
+        this.openVoiceMemoModalForEdit(vn);
+      },
+      onPlaceVoicePinAt: (worldPt) => {
+        this.finishPlaceVoicePin(worldPt);
       }
     });
   }
@@ -284,6 +373,16 @@ class MeasureApp {
       const depth = e.state && typeof e.state.depth === 'number' ? e.state.depth : 0;
 
       // 1. 若有開啟的彈窗或抽屜，系統返回優先關閉它
+      if (!this.el.voiceMemoModal.classList.contains('hidden')) {
+        this.closeVoiceMemoModal();
+        if (depth === 0) this.pushBackGuard();
+        return;
+      }
+      if (!this.el.furnitureModal.classList.contains('hidden')) {
+        this.closeFurnitureModal();
+        if (depth === 0) this.pushBackGuard();
+        return;
+      }
       if (!this.el.openingModal.classList.contains('hidden')) {
         this.closeOpeningModal();
         if (depth === 0) this.pushBackGuard();
@@ -553,6 +652,98 @@ class MeasureApp {
       this.openOpeningModal(segId, null);
     });
 
+    this.el.btnAddWallFurniture.addEventListener('click', () => {
+      if (!this.keypadCtx || this.keypadCtx.kind !== 'edit-seg') return;
+      const segId = this.keypadCtx.segmentId;
+      this.closeKeypad();
+      this.openFurnitureModalForWall(segId);
+    });
+
+    // 簡易家具／固定櫃彈窗事件
+    this.el.btnCloseFurnitureModal.addEventListener('click', () => this.closeFurnitureModal());
+    this.el.furnitureModal.addEventListener('click', (e) => {
+      if (e.target === this.el.furnitureModal) this.closeFurnitureModal();
+    });
+    this.el.furnKindGroup.querySelectorAll('.seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!this.furnDraft) return;
+        this.furnDraft.kind = btn.dataset.kind;
+        this.renderFurnitureModalUi();
+      });
+    });
+    this.el.furnPresetTags.querySelectorAll('.wall-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!this.furnDraft) return;
+        this.furnDraft.kind = btn.dataset.kind || 'movable';
+        this.el.furnNameInput.value = btn.dataset.name || '';
+        if (!this.furnDraft.editingId || !this.furnDraft.dimsTouched) {
+          if (btn.dataset.w) this.el.furnWidthInput.value = btn.dataset.w;
+          if (btn.dataset.d) this.el.furnDepthInput.value = btn.dataset.d;
+          this.el.furnHeightInput.value = btn.dataset.h || '';
+        }
+        this.renderFurnitureModalUi();
+      });
+    });
+    [this.el.furnWidthInput, this.el.furnDepthInput, this.el.furnHeightInput].forEach((inp) => {
+      inp.addEventListener('input', () => {
+        if (this.furnDraft) this.furnDraft.dimsTouched = true;
+      });
+    });
+    this.el.furnWallAlignGroup.querySelectorAll('.seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!this.furnDraft) return;
+        this.furnDraft.wallAlign = btn.dataset.align;
+        this.renderFurnitureModalUi();
+      });
+    });
+    this.el.furnWallSideGroup.querySelectorAll('.seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!this.furnDraft) return;
+        this.furnDraft.wallSide = btn.dataset.side;
+        this.renderFurnitureModalUi();
+      });
+    });
+    const nudgeFurnAngle = (delta) => {
+      const cur = parseFloat(this.el.furnAngleInput.value) || 0;
+      const next = ((cur + delta) % 360 + 360) % 360;
+      this.el.furnAngleInput.value = String(Math.round(next * 10) / 10);
+    };
+    this.el.btnFurnRotM45.addEventListener('click', () => nudgeFurnAngle(-45));
+    this.el.btnFurnRotP45.addEventListener('click', () => nudgeFurnAngle(45));
+    this.el.btnFurnRotP90.addEventListener('click', () => nudgeFurnAngle(90));
+    this.el.btnFurnRot0.addEventListener('click', () => {
+      this.el.furnAngleInput.value = '0';
+    });
+    this.el.btnSaveFurniture.addEventListener('click', () => this.saveFurnitureModal());
+    this.el.btnDuplicateFurniture.addEventListener('click', () => this.duplicateFurnitureFromModal());
+    this.el.btnDeleteFurniture.addEventListener('click', () => this.deleteFurnitureFromModal());
+
+    // 現場離線錄音記事事件
+    this.el.btnRecordVoice.addEventListener('click', () => this.toggleVoiceRecording());
+    this.el.btnCancelRecord.addEventListener('click', () => this.cancelVoiceRecording());
+    this.el.btnOpenVoiceList.addEventListener('click', () => this.openCheckListModal('voice'));
+
+    this.el.btnCloseVoiceMemoModal.addEventListener('click', () => this.closeVoiceMemoModal());
+    this.el.voiceMemoModal.addEventListener('click', (e) => {
+      if (e.target === this.el.voiceMemoModal) this.closeVoiceMemoModal();
+    });
+    this.el.voiceQuickTags.querySelectorAll('.wall-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tag = btn.dataset.tag || '';
+        const cur = this.el.voiceTitleInput.value.trim();
+        this.el.voiceTitleInput.value = cur && !cur.startsWith('現場錄音') ? `${tag} · ${cur}` : tag;
+      });
+    });
+    this.el.btnUnpinVoice.addEventListener('click', () => {
+      if (!this.voiceMemoDraft) return;
+      this.voiceMemoDraft.pin = null;
+      this.renderVoiceMemoModalUi();
+    });
+    this.el.btnPinVoiceOnCanvas.addEventListener('click', () => this.startPinVoiceOnCanvas());
+    this.el.btnSaveVoiceMemo.addEventListener('click', () => this.saveVoiceMemoModal());
+    this.el.btnDownloadVoiceAudio.addEventListener('click', () => this.downloadVoiceMemoAudio());
+    this.el.btnDeleteVoiceMemo.addEventListener('click', () => this.deleteVoiceMemoFromModal());
+
     this.el.btnCloseOpeningModal.addEventListener('click', () => this.closeOpeningModal());
     this.el.openingModal.addEventListener('click', (e) => {
       if (e.target === this.el.openingModal) this.closeOpeningModal();
@@ -635,12 +826,21 @@ class MeasureApp {
     this.el.btnZoomIn.addEventListener('click', () => this.canvasCtrl.zoomBy(1.35));
     this.el.btnZoomOut.addEventListener('click', () => this.canvasCtrl.zoomBy(1 / 1.35));
 
-    // 底部模式切換
+    // 底部模式切換與物件子模式切換
     this.el.modeDraw.addEventListener('click', () => this.setMode('draw'));
     this.el.modeCheck.addEventListener('click', () => this.setMode('check'));
-    this.el.modeBeam.addEventListener('click', () => this.setMode('beam'));
+    this.el.modeBeam.addEventListener('click', () => this.setMode(this.objectSubMode || 'furniture'));
     this.el.modePan.addEventListener('click', () => this.setMode('pan'));
     this.el.btnCheckList.addEventListener('click', () => this.openCheckListModal());
+
+    this.el.btnSubFurniture.addEventListener('click', () => {
+      this.objectSubMode = 'furniture';
+      this.setMode('furniture');
+    });
+    this.el.btnSubBeam.addEventListener('click', () => {
+      this.objectSubMode = 'beam';
+      this.setMode('beam');
+    });
 
     // 大鍵盤事件
     this.el.btnKeypadCancel.addEventListener('click', () => this.closeKeypad());
@@ -718,17 +918,31 @@ class MeasureApp {
       }
     });
 
-    // 檢核清單抽屜
+    // 檢核 / 家具 / 錄音 整合清單抽屜
     this.el.btnCloseCheckList.addEventListener('click', () => this.el.checkListModal.classList.add('hidden'));
     this.el.checkListModal.addEventListener('click', (e) => {
       if (e.target === this.el.checkListModal) this.el.checkListModal.classList.add('hidden');
     });
+    this.el.listDrawerTabGroup.querySelectorAll('.seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.listTab = btn.dataset.tab || 'checks';
+        this.openCheckListModal(this.listTab);
+      });
+    });
     this.el.btnAddCheckFromList.addEventListener('click', () => {
       this.el.checkListModal.classList.add('hidden');
-      this.showCheckLines = true;
-      this.canvasCtrl.setShowCheckLines(true);
-      this.setMode('check');
-      this.showToast('在空間內拖曳牆角或對牆即可拉出十字／對角檢核線');
+      if (this.listTab === 'furniture') {
+        this.objectSubMode = 'furniture';
+        this.setMode('furniture');
+        this.showToast('在圖面上點一下（或拖曳框選）即可放置家具／固定櫃');
+      } else if (this.listTab === 'voice') {
+        this.toggleVoiceRecording();
+      } else {
+        this.showCheckLines = true;
+        this.canvasCtrl.setShowCheckLines(true);
+        this.setMode('check');
+        this.showToast('在空間內拖曳牆角或對牆即可拉出十字／對角檢核線');
+      }
     });
 
     // 專案管理抽屜
@@ -842,8 +1056,15 @@ class MeasureApp {
     this.el.checkCountBadge.classList.toggle('hidden', checkCount === 0);
 
     const beams = (p.extensions && p.extensions.beams) || [];
-    this.el.beamCountBadge.textContent = String(beams.length);
-    this.el.beamCountBadge.classList.toggle('hidden', beams.length === 0);
+    const furniture = (p.extensions && p.extensions.furniture) || [];
+    const objCount = beams.length + furniture.length;
+    this.el.beamCountBadge.textContent = String(objCount);
+    this.el.beamCountBadge.classList.toggle('hidden', objCount === 0);
+
+    const voiceNotes = (p.extensions && p.extensions.voiceNotes) || [];
+    const isRecording = Boolean(this.mediaRecorder && this.mediaRecorder.state === 'recording');
+    this.el.btnOpenVoiceList.textContent = `記事 ${voiceNotes.length}`;
+    this.el.btnOpenVoiceList.classList.toggle('hidden', isRecording || voiceNotes.length === 0);
 
     const cBase = p.extensions && p.extensions.ceilingBase;
     const flCm = getFloorLevelCm(p);
@@ -864,8 +1085,15 @@ class MeasureApp {
 
     this.el.modeDraw.classList.toggle('active', this.mode === 'draw');
     this.el.modeCheck.classList.toggle('active', this.mode === 'check');
-    this.el.modeBeam.classList.toggle('active', this.mode === 'beam');
+    this.el.modeBeam.classList.toggle('active', this.mode === 'beam' || this.mode === 'furniture');
     this.el.modePan.classList.toggle('active', this.mode === 'pan');
+
+    const isObjMode = this.mode === 'beam' || this.mode === 'furniture';
+    this.el.objectSubBar.classList.toggle('hidden', !isObjMode);
+    this.el.btnSubFurniture.classList.toggle('active', this.mode === 'furniture');
+    this.el.btnSubBeam.classList.toggle('active', this.mode === 'beam');
+    this.el.btnSubFurniture.textContent = furniture.length > 0 ? `家具配置 (${furniture.length})` : '家具配置';
+    this.el.btnSubBeam.textContent = beams.length > 0 ? `外露梁 (${beams.length})` : '外露梁';
 
     if (this.mode === 'draw') {
       const connHint = this.store.activeNodeId ? '自動連接上一段' : '起筆建立新線';
@@ -873,10 +1101,14 @@ class MeasureApp {
       this.el.modeBadge.textContent = `畫牆線 · ${connHint} · ${angHint} · cm (0.0)`;
     } else if (this.mode === 'check') {
       this.el.modeBadge.textContent = '十字/對角檢核 · 拖曳兩端點或對牆輸入實測值';
+    } else if (this.mode === 'furniture') {
+      this.el.modeBadge.textContent = '家具配置 · 點空白放家具 / 拖曳既有機具可移動位置';
     } else if (this.mode === 'beam') {
       this.el.modeBadge.textContent = '外露梁 · 拖曳梁線走向，輸入「地板→梁底」淨高';
     } else if (this.mode === 'ceiling_zone') {
       this.el.modeBadge.textContent = '局部天花落差 · 對角拖曳拉出矩形框並填入高度';
+    } else if (this.mode === 'voice_pin') {
+      this.el.modeBadge.textContent = '錄音圖釘 · 請在畫布點一下欲標記錄音的位置';
     } else {
       this.el.modeBadge.textContent = '平移檢視 · 拖曳移動畫布 · 點物件可修改';
     }
@@ -2154,82 +2386,680 @@ class MeasureApp {
     this.el.keypadModal.classList.add('hidden');
   }
 
-  // ==================== 檢核清單抽屜 ====================
+  // ==================== 簡易家具與固定櫃彈窗 ====================
 
-  openCheckListModal() {
+  openFurnitureModalForCanvasPoint(worldPt) {
+    this.furnDraft = {
+      editingId: null,
+      attachSegmentId: null,
+      kind: 'movable',
+      wallAlign: 'center',
+      wallSide: 'left',
+      x: round1(worldPt.x),
+      y: round1(worldPt.y),
+      angleDeg: 0,
+      dimsTouched: false
+    };
+    this.el.furnModalTitle.textContent = '放置家具 / 固定櫃';
+    this.el.furnModalSub.textContent = '選擇常用標籤或直接填入長寬大小';
+    this.el.furnNameInput.value = '餐桌';
+    this.el.furnNoteInput.value = '';
+    this.el.furnWidthInput.value = '150';
+    this.el.furnDepthInput.value = '80';
+    this.el.furnHeightInput.value = '75';
+    this.el.furnAngleInput.value = '0';
+    this.renderFurnitureModalUi();
+    this.el.furnitureModal.classList.remove('hidden');
+    if (this.pushBackGuard) this.pushBackGuard();
+  }
+
+  openFurnitureModalForBox(rect) {
+    this.furnDraft = {
+      editingId: null,
+      attachSegmentId: null,
+      kind: 'movable',
+      wallAlign: 'center',
+      wallSide: 'left',
+      x: round1(rect.x),
+      y: round1(rect.y),
+      angleDeg: 0,
+      dimsTouched: true
+    };
+    this.el.furnModalTitle.textContent = '新增框選家具 / 固定櫃';
+    this.el.furnModalSub.textContent = '已帶入框選長寬，可再微調精確尺寸';
+    this.el.furnNameInput.value = '家具';
+    this.el.furnNoteInput.value = '';
+    this.el.furnWidthInput.value = String(Math.max(10, round1(rect.widthCm)));
+    this.el.furnDepthInput.value = String(Math.max(10, round1(rect.depthCm)));
+    this.el.furnHeightInput.value = '';
+    this.el.furnAngleInput.value = '0';
+    this.renderFurnitureModalUi();
+    this.el.furnitureModal.classList.remove('hidden');
+    if (this.pushBackGuard) this.pushBackGuard();
+  }
+
+  openFurnitureModalForWall(segmentId) {
+    const seg = this.store.project.segments.find((s) => s.id === segmentId);
+    if (!seg) return;
+    // 若牆厚向右長，室內側通常在牆線左側；反之亦然
+    const defaultWallSide = seg.wall && seg.wall.offsetSide === 'left' ? 'right' : 'left';
+    this.furnDraft = {
+      editingId: null,
+      attachSegmentId: segmentId,
+      kind: 'fixed',
+      wallAlign: 'center',
+      wallSide: defaultWallSide,
+      x: 0,
+      y: 0,
+      angleDeg: seg.angleDeg || 0,
+      dimsTouched: false
+    };
+    this.el.furnModalTitle.textContent = '貼牆放置家具 / 系統櫃';
+    this.el.furnModalSub.textContent = `貼齊目前牆線（全長 ${formatCm(seg.length)} cm），自動對齊牆角與牆面`;
+    this.el.furnNameInput.value = '衣櫃';
+    this.el.furnNoteInput.value = '';
+    this.el.furnWidthInput.value = String(Math.min(180, Math.max(40, Math.round(seg.length))));
+    this.el.furnDepthInput.value = '60';
+    this.el.furnHeightInput.value = '240';
+    this.el.furnWallOffsetInput.value = '0';
+    this.el.furnAngleInput.value = String(Math.round((seg.angleDeg || 0) * 10) / 10);
+    this.renderFurnitureModalUi();
+    this.el.furnitureModal.classList.remove('hidden');
+    if (this.pushBackGuard) this.pushBackGuard();
+  }
+
+  openFurnitureModalForEdit(item) {
+    this.furnDraft = {
+      editingId: item.id,
+      attachSegmentId: null,
+      kind: item.kind === 'fixed' ? 'fixed' : 'movable',
+      wallAlign: 'center',
+      wallSide: 'left',
+      x: item.x,
+      y: item.y,
+      angleDeg: item.angleDeg || 0,
+      dimsTouched: true
+    };
+    this.el.furnModalTitle.textContent = '編輯家具 / 固定櫃';
+    this.el.furnModalSub.textContent = '在「家具配置」模式下也可直接拖移畫布中的位置';
+    this.el.furnNameInput.value = item.name || '';
+    this.el.furnNoteInput.value = item.note || '';
+    this.el.furnWidthInput.value = String(round1(item.widthCm));
+    this.el.furnDepthInput.value = String(round1(item.depthCm));
+    this.el.furnHeightInput.value = Number.isFinite(item.heightCm) && item.heightCm > 0 ? String(round1(item.heightCm)) : '';
+    this.el.furnAngleInput.value = String(round1(item.angleDeg || 0));
+    this.renderFurnitureModalUi();
+    this.el.furnitureModal.classList.remove('hidden');
+    if (this.pushBackGuard) this.pushBackGuard();
+  }
+
+  renderFurnitureModalUi() {
+    if (!this.furnDraft) return;
+    this.el.furnKindGroup.querySelectorAll('.seg-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.kind === this.furnDraft.kind);
+    });
+    const isWallAttach = Boolean(this.furnDraft.attachSegmentId);
+    this.el.furnWallAttachBox.classList.toggle('hidden', !isWallAttach);
+    this.el.furnAngleBox.classList.toggle('hidden', isWallAttach);
+    this.el.furnEditActionsRow.classList.toggle('hidden', !this.furnDraft.editingId);
+
+    if (isWallAttach) {
+      this.el.furnWallAlignGroup.querySelectorAll('.seg-btn').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.align === this.furnDraft.wallAlign);
+      });
+      this.el.furnWallOffsetRow.classList.toggle('hidden', this.furnDraft.wallAlign === 'center');
+      this.el.furnWallSideGroup.querySelectorAll('.seg-btn').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.side === this.furnDraft.wallSide);
+      });
+    }
+  }
+
+  saveFurnitureModal() {
+    if (!this.furnDraft) return;
+    const widthCm = parseFloat(this.el.furnWidthInput.value);
+    const depthCm = parseFloat(this.el.furnDepthInput.value);
+    const rawH = parseFloat(this.el.furnHeightInput.value);
+    const heightCm = Number.isFinite(rawH) && rawH > 0 ? round1(rawH) : null;
+    const name = this.el.furnNameInput.value.trim() || (this.furnDraft.kind === 'fixed' ? '固定櫃' : '家具');
+    const note = this.el.furnNoteInput.value.trim();
+
+    if (!Number.isFinite(widthCm) || widthCm < 5 || !Number.isFinite(depthCm) || depthCm < 5) {
+      this.showToast('寬度與深度至少須大於 5 cm');
+      return;
+    }
+
+    let x = this.furnDraft.x;
+    let y = this.furnDraft.y;
+    let angleDeg = parseFloat(this.el.furnAngleInput.value);
+    if (!Number.isFinite(angleDeg)) angleDeg = 0;
+
+    if (this.furnDraft.attachSegmentId) {
+      const seg = this.store.project.segments.find((s) => s.id === this.furnDraft.attachSegmentId);
+      if (seg) {
+        const offsetCm = Math.max(0, parseFloat(this.el.furnWallOffsetInput.value) || 0);
+        const pose = computeWallAttachedFurniturePose({
+          segment: seg,
+          nodeMap: getNodeMap(this.store.project),
+          align: this.furnDraft.wallAlign,
+          wallSide: this.furnDraft.wallSide,
+          offsetCm,
+          widthCm,
+          depthCm
+        });
+        if (pose) {
+          x = pose.x;
+          y = pose.y;
+          angleDeg = pose.angleDeg;
+        }
+      }
+    }
+
+    if (this.furnDraft.editingId) {
+      this.store.updateFurniture(this.furnDraft.editingId, {
+        kind: this.furnDraft.kind,
+        name,
+        widthCm,
+        depthCm,
+        heightCm,
+        angleDeg,
+        note
+      });
+      this.showToast(`已更新「${name}」`);
+    } else {
+      this.store.addFurniture({
+        kind: this.furnDraft.kind,
+        name,
+        x,
+        y,
+        widthCm,
+        depthCm,
+        heightCm,
+        angleDeg,
+        note
+      });
+      this.showToast(`已放置「${name}」${formatCm(widthCm)}×${formatCm(depthCm)} cm`);
+    }
+
+    this.closeFurnitureModal();
+  }
+
+  duplicateFurnitureFromModal() {
+    if (!this.furnDraft || !this.furnDraft.editingId) return;
+    const copy = this.store.duplicateFurniture(this.furnDraft.editingId, 35);
+    this.closeFurnitureModal();
+    if (copy) this.showToast(`已複製「${copy.name}」，可直接拖曳調整位置`);
+  }
+
+  deleteFurnitureFromModal() {
+    if (!this.furnDraft || !this.furnDraft.editingId) return;
+    this.store.deleteFurniture(this.furnDraft.editingId);
+    this.closeFurnitureModal();
+    this.showToast('已刪除該家具物件');
+  }
+
+  closeFurnitureModal() {
+    this.furnDraft = null;
+    this.el.furnitureModal.classList.add('hidden');
+  }
+
+  // ==================== 現場離線錄音記事（MediaRecorder + IndexedDB） ====================
+
+  async toggleVoiceRecording() {
+    if (this.mediaRecorder && this.mediaRecorder.state === 'recording') {
+      this.stopVoiceRecording();
+      return;
+    }
+    await this.startVoiceRecording();
+  }
+
+  async startVoiceRecording() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+      this.showToast('此瀏覽器不支援背景錄音功能');
+      return;
+    }
+    try {
+      this.mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = pickSupportedAudioMimeType();
+      this.recordingChunks = [];
+      this.recordingCanceled = false;
+      this.recordingStartedAt = Date.now();
+      this.mediaRecorder = mimeType ? new MediaRecorder(this.mediaStream, { mimeType }) : new MediaRecorder(this.mediaStream);
+
+      this.mediaRecorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) {
+          this.recordingChunks.push(e.data);
+        }
+      };
+
+      this.mediaRecorder.onstop = async () => {
+        const elapsedSec = Math.max(0.5, (Date.now() - this.recordingStartedAt) / 1000);
+        const actualMime = (this.mediaRecorder && this.mediaRecorder.mimeType) || mimeType || 'audio/webm';
+        const chunks = this.recordingChunks;
+        const wasCanceled = this.recordingCanceled;
+        this.cleanupMediaStream();
+        this.resetRecordButtonUi();
+
+        if (wasCanceled || chunks.length === 0) {
+          if (wasCanceled) this.showToast('已取消本次錄音');
+          return;
+        }
+
+        const blob = new Blob(chunks, { type: actualMime });
+        const audioId = `aud-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+        try {
+          await saveAudioBlob({ id: audioId, blob, mimeType: actualMime, durationSec: round1(elapsedSec) });
+          const created = this.store.addVoiceNote({
+            audioId,
+            durationSec: round1(elapsedSec),
+            mimeType: actualMime,
+            pin: null
+          });
+          this.openVoiceMemoModalForNew(created, blob);
+        } catch (err) {
+          this.showToast(`儲存錄音失敗：${err.message || '容量或權限異常'}`);
+        }
+      };
+
+      this.mediaRecorder.start(250);
+      this.el.btnRecordVoice.classList.add('recording');
+      this.el.btnCancelRecord.classList.remove('hidden');
+      this.el.btnOpenVoiceList.classList.add('hidden');
+      this.updateRecordTimerLabel();
+      this.recordingTimer = setInterval(() => this.updateRecordTimerLabel(), 400);
+      this.showToast('開始錄音中… 講完點右上角「停止」即可');
+    } catch (err) {
+      this.cleanupMediaStream();
+      this.resetRecordButtonUi();
+      const msg = err && err.name === 'NotAllowedError'
+        ? '請在瀏覽器允許麥克風權限才能錄音'
+        : `無法啟動麥克風：${(err && err.message) || '未知錯誤'}`;
+      this.showToast(msg);
+    }
+  }
+
+  updateRecordTimerLabel() {
+    const sec = Math.max(0, Math.floor((Date.now() - this.recordingStartedAt) / 1000));
+    const mm = Math.floor(sec / 60);
+    const ss = String(sec % 60).padStart(2, '0');
+    this.el.btnRecordVoice.textContent = `⏹ ${mm}:${ss} 停止`;
+  }
+
+  stopVoiceRecording() {
+    if (this.mediaRecorder && this.mediaRecorder.state === 'recording') {
+      this.mediaRecorder.stop();
+    }
+  }
+
+  cancelVoiceRecording() {
+    this.recordingCanceled = true;
+    if (this.mediaRecorder && this.mediaRecorder.state === 'recording') {
+      this.mediaRecorder.stop();
+    } else {
+      this.cleanupMediaStream();
+      this.resetRecordButtonUi();
+    }
+  }
+
+  cleanupMediaStream() {
+    if (this.recordingTimer) {
+      clearInterval(this.recordingTimer);
+      this.recordingTimer = null;
+    }
+    if (this.mediaStream) {
+      for (const track of this.mediaStream.getTracks()) {
+        try { track.stop(); } catch (_) {}
+      }
+      this.mediaStream = null;
+    }
+    this.mediaRecorder = null;
+    this.recordingChunks = [];
+  }
+
+  resetRecordButtonUi() {
+    this.el.btnRecordVoice.classList.remove('recording');
+    this.el.btnRecordVoice.textContent = '🎙️ 錄音';
+    this.el.btnCancelRecord.classList.add('hidden');
+    this.syncUi();
+  }
+
+  openVoiceMemoModalForNew(entry, blob) {
+    this.revokeVoiceAudioUrl();
+    const audioUrl = URL.createObjectURL(blob);
+    this.voiceMemoDraft = {
+      editingId: entry.id,
+      audioId: entry.audioId,
+      blob,
+      mimeType: entry.mimeType,
+      durationSec: entry.durationSec,
+      pin: entry.pin,
+      audioUrl
+    };
+    this.el.voiceMemoTitleHead.textContent = '儲存現場錄音記事';
+    this.el.voiceMemoSubHead.textContent = `長度 ${this.formatDurationSec(entry.durationSec)} · 已離線存妥，可命名或釘在圖面`;
+    this.el.voiceTitleInput.value = entry.title || '';
+    this.el.voiceAudioPlayer.src = audioUrl;
+    this.renderVoiceMemoModalUi();
+    this.el.voiceMemoModal.classList.remove('hidden');
+    if (this.pushBackGuard) this.pushBackGuard();
+  }
+
+  async openVoiceMemoModalForEdit(entry) {
+    this.revokeVoiceAudioUrl();
+    let blob = null;
+    let audioUrl = '';
+    try {
+      const rec = await getAudioRecord(entry.audioId);
+      if (rec && rec.blob) {
+        blob = rec.blob;
+        audioUrl = URL.createObjectURL(rec.blob);
+      }
+    } catch (_) {}
+
+    this.voiceMemoDraft = {
+      editingId: entry.id,
+      audioId: entry.audioId,
+      blob,
+      mimeType: entry.mimeType,
+      durationSec: entry.durationSec,
+      pin: entry.pin ? { ...entry.pin } : null,
+      audioUrl
+    };
+    this.el.voiceMemoTitleHead.textContent = '錄音記事內容';
+    this.el.voiceMemoSubHead.textContent = blob
+      ? `長度 ${this.formatDurationSec(entry.durationSec)} · 點下方即可重聽或下載音檔`
+      : '找不到此裝置的本機音檔（可能此專案係由其他裝置匯入）';
+    this.el.voiceTitleInput.value = entry.title || '';
+    this.el.voiceAudioPlayer.src = audioUrl || '';
+    this.renderVoiceMemoModalUi();
+    this.el.voiceMemoModal.classList.remove('hidden');
+    if (this.pushBackGuard) this.pushBackGuard();
+  }
+
+  renderVoiceMemoModalUi() {
+    if (!this.voiceMemoDraft) return;
+    const hasPin = Boolean(this.voiceMemoDraft.pin);
+    this.el.voicePinStatusLabel.textContent = hasPin
+      ? `已釘於圖面座標 (${formatCm(this.voiceMemoDraft.pin.x)}, ${formatCm(this.voiceMemoDraft.pin.y)})`
+      : '尚未釘在圖面（目前僅存於記事清單）';
+    this.el.btnUnpinVoice.classList.toggle('hidden', !hasPin);
+    this.el.btnPinVoiceOnCanvas.textContent = hasPin ? '📍 更換圖面圖釘位置' : '📍 在畫布點一下標記圖釘位置';
+    this.el.btnDownloadVoiceAudio.disabled = !this.voiceMemoDraft.blob;
+  }
+
+  saveVoiceMemoModal() {
+    if (!this.voiceMemoDraft) return;
+    const title = this.el.voiceTitleInput.value.trim();
+    this.store.updateVoiceNote(this.voiceMemoDraft.editingId, {
+      title: title || '現場錄音',
+      pin: this.voiceMemoDraft.pin
+    });
+    this.closeVoiceMemoModal();
+    this.showToast('已更新錄音記事');
+  }
+
+  startPinVoiceOnCanvas() {
+    if (!this.voiceMemoDraft) return;
+    const title = this.el.voiceTitleInput.value.trim();
+    if (title) {
+      this.store.updateVoiceNote(this.voiceMemoDraft.editingId, { title });
+    }
+    this.pendingVoicePinNoteId = this.voiceMemoDraft.editingId;
+    this.closeVoiceMemoModal();
+    this.setMode('voice_pin');
+    this.showToast('請直接在平面圖上點一下要釘選此錄音的位置');
+  }
+
+  finishPlaceVoicePin(worldPt) {
+    const noteId = this.pendingVoicePinNoteId;
+    this.pendingVoicePinNoteId = null;
+    if (noteId) {
+      this.store.updateVoiceNote(noteId, {
+        pin: { x: round1(worldPt.x), y: round1(worldPt.y) }
+      });
+      this.showToast('已將錄音圖釘 📍 標記於圖面');
+    }
+    this.setMode('pan');
+  }
+
+  downloadVoiceMemoAudio() {
+    if (!this.voiceMemoDraft || !this.voiceMemoDraft.blob) {
+      this.showToast('無可下載的本機音檔');
+      return;
+    }
+    const ext = getAudioFileExtension(this.voiceMemoDraft.mimeType);
+    const title = (this.el.voiceTitleInput.value.trim() || '現場錄音').replace(/[\\/:*?"<>|]/g, '_');
+    const fname = `${this.store.project.name}_${title}.${ext}`;
+    const url = URL.createObjectURL(this.voiceMemoDraft.blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fname;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1200);
+    this.showToast(`已下載音檔：${fname}`);
+  }
+
+  deleteVoiceMemoFromModal() {
+    if (!this.voiceMemoDraft) return;
+    if (!window.confirm('確定要刪除這段現場錄音嗎？刪除後無法復原。')) return;
+    this.store.deleteVoiceNote(this.voiceMemoDraft.editingId);
+    this.closeVoiceMemoModal();
+    this.showToast('已刪除現場錄音');
+  }
+
+  revokeVoiceAudioUrl() {
+    if (this.voiceMemoDraft && this.voiceMemoDraft.audioUrl) {
+      try {
+        this.el.voiceAudioPlayer.pause();
+        this.el.voiceAudioPlayer.removeAttribute('src');
+        this.el.voiceAudioPlayer.load();
+        URL.revokeObjectURL(this.voiceMemoDraft.audioUrl);
+      } catch (_) {}
+      this.voiceMemoDraft.audioUrl = '';
+    }
+  }
+
+  closeVoiceMemoModal() {
+    this.revokeVoiceAudioUrl();
+    this.voiceMemoDraft = null;
+    this.el.voiceMemoModal.classList.add('hidden');
+  }
+
+  formatDurationSec(sec) {
+    const s = Math.max(0, Math.round(Number(sec) || 0));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  }
+
+  // ==================== 檢核 / 家具 / 錄音 整合清單抽屜 ====================
+
+  openCheckListModal(tabOverride = null) {
+    if (tabOverride) this.listTab = tabOverride;
+    const activeTab = this.listTab || 'checks';
     const p = this.store.project;
-    const list = p.checkLines || [];
+    const checks = p.checkLines || [];
+    const furnList = (p.extensions && p.extensions.furniture) || [];
+    const voiceNotes = (p.extensions && p.extensions.voiceNotes) || [];
 
-    let okCount = 0;
-    let warnCount = 0;
-    let badCount = 0;
-
-    const evaluated = list.map((cl) => {
-      const ev = evaluateCheckLine(cl, p);
-      if (ev.status === 'ok') okCount += 1;
-      else if (ev.status === 'warn') warnCount += 1;
-      else badCount += 1;
-      return { cl, ev };
+    this.el.listDrawerTabGroup.querySelectorAll('.seg-btn').forEach((btn) => {
+      const t = btn.dataset.tab;
+      btn.classList.toggle('active', t === activeTab);
+      if (t === 'checks') btn.textContent = `檢核線 (${checks.length})`;
+      else if (t === 'furniture') btn.textContent = `家具/櫃 (${furnList.length})`;
+      else if (t === 'voice') btn.textContent = `🎙️ 錄音 (${voiceNotes.length})`;
     });
 
-    this.el.checkSummaryBar.innerHTML = `
-      <span class="summary-pill">共 ${list.length} 條檢核線</span>
-      <span class="summary-pill diff-ok">通過 ≤1.0cm：${okCount}</span>
-      <span class="summary-pill diff-warn">偏差 1~3cm：${warnCount}</span>
-      <span class="summary-pill diff-bad">異常 >3cm：${badCount}</span>
-    `;
+    this.el.checkListContainer.innerHTML = '';
 
-    if (evaluated.length === 0) {
-      this.el.checkListContainer.innerHTML = `
-        <div class="empty-state">
-          尚未建立十字線或對角檢核線。<br/>
-          點擊下方按鈕，在空間內從牆角拉到對角、或從牆面拉到對牆，即可新增多條檢核尺寸比對斜牆與誤差。
-        </div>
+    if (activeTab === 'checks') {
+      this.el.listDrawerTitle.textContent = '空間十字 / 對角檢核表';
+      this.el.listDrawerSub.textContent = '同一空間可加入多條十字線與斜向對角線進行誤差比對';
+      this.el.btnAddCheckFromList.textContent = '＋ 新增十字 / 對角檢核線';
+
+      let okCount = 0;
+      let warnCount = 0;
+      let badCount = 0;
+
+      const evaluated = checks.map((cl) => {
+        const ev = evaluateCheckLine(cl, p);
+        if (ev.status === 'ok') okCount += 1;
+        else if (ev.status === 'warn') warnCount += 1;
+        else badCount += 1;
+        return { cl, ev };
+      });
+
+      this.el.checkSummaryBar.innerHTML = `
+        <span class="summary-pill">共 ${checks.length} 條檢核線</span>
+        <span class="summary-pill diff-ok">通過 ≤1.0cm：${okCount}</span>
+        <span class="summary-pill diff-warn">偏差 1~3cm：${warnCount}</span>
+        <span class="summary-pill diff-bad">異常 >3cm：${badCount}</span>
       `;
-    } else {
-      this.el.checkListContainer.innerHTML = '';
-      for (const { cl, ev } of evaluated) {
-        const diffCls = ev.status === 'ok' ? 'diff-ok' : ev.status === 'warn' ? 'diff-warn' : 'diff-bad';
-        const tri = findTriangulationCandidates(cl.start, cl.end, cl.measuredLength, p);
-        const triCand = tri.validCandidates.length > 0 ? tri.validCandidates[0] : null;
-        const canCalibrate = Boolean(triCand && Math.abs(triCand.deltaAngleDeg) >= 0.05);
-        const row = document.createElement('div');
-        row.className = 'list-item';
-        row.innerHTML = `
-          <div class="list-item-main">
-            <div class="list-item-title">${this.escapeHtml(cl.label)}${cl.note ? ` · ${this.escapeHtml(cl.note)}` : ''}</div>
-            <div class="list-item-sub">
-              實測 <strong>${formatCm(cl.measuredLength)}</strong> cm ／ 圖面 ${formatCm(ev.computedLength)} cm ／
-              <strong class="${diffCls}">Δ ${formatSignedCm(ev.diff)} cm</strong>
-            </div>
-          </div>
-          <div class="list-item-actions">
-            ${canCalibrate ? `<button class="mini-btn accent" type="button" data-action="tri">校正 ${triCand.targetAngleDeg.toFixed(1)}°</button>` : ''}
-            <button class="mini-btn" type="button" data-action="edit">編輯</button>
-            <button class="mini-btn danger" type="button" data-action="del">刪除</button>
+
+      if (evaluated.length === 0) {
+        this.el.checkListContainer.innerHTML = `
+          <div class="empty-state">
+            尚未建立十字線或對角檢核線。<br/>
+            點擊下方按鈕，在空間內從牆角拉到對角、或從牆面拉到對牆，即可新增檢核尺寸比對誤差。
           </div>
         `;
-        const triBtn = row.querySelector('[data-action="tri"]');
-        if (triBtn) {
-          triBtn.addEventListener('click', () => {
-            const triRes = this.store.calibrateAngleByCheckLine(cl.id, 0);
-            if (triRes.ok) {
-              this.showToast(`已依三邊定位校正夾角：${triRes.curAngleDeg.toFixed(1)}° → ${triRes.targetAngleDeg.toFixed(1)}°`);
-              this.openCheckListModal();
-            } else {
-              this.showToast(triRes.message || '無法依對角校正夾角');
-            }
+      } else {
+        for (const { cl, ev } of evaluated) {
+          const diffCls = ev.status === 'ok' ? 'diff-ok' : ev.status === 'warn' ? 'diff-warn' : 'diff-bad';
+          const tri = findTriangulationCandidates(cl.start, cl.end, cl.measuredLength, p);
+          const triCand = tri.validCandidates.length > 0 ? tri.validCandidates[0] : null;
+          const canCalibrate = Boolean(triCand && Math.abs(triCand.deltaAngleDeg) >= 0.05);
+          const row = document.createElement('div');
+          row.className = 'list-item';
+          row.innerHTML = `
+            <div class="list-item-main">
+              <div class="list-item-title">${this.escapeHtml(cl.label)}${cl.note ? ` · ${this.escapeHtml(cl.note)}` : ''}</div>
+              <div class="list-item-sub">
+                實測 <strong>${formatCm(cl.measuredLength)}</strong> cm ／ 圖面 ${formatCm(ev.computedLength)} cm ／
+                <strong class="${diffCls}">Δ ${formatSignedCm(ev.diff)} cm</strong>
+              </div>
+            </div>
+            <div class="list-item-actions">
+              ${canCalibrate ? `<button class="mini-btn accent" type="button" data-action="tri">校正 ${triCand.targetAngleDeg.toFixed(1)}°</button>` : ''}
+              <button class="mini-btn" type="button" data-action="edit">編輯</button>
+              <button class="mini-btn danger" type="button" data-action="del">刪除</button>
+            </div>
+          `;
+          const triBtn = row.querySelector('[data-action="tri"]');
+          if (triBtn) {
+            triBtn.addEventListener('click', () => {
+              const triRes = this.store.calibrateAngleByCheckLine(cl.id, 0);
+              if (triRes.ok) {
+                this.showToast(`已依三邊定位校正夾角：${triRes.curAngleDeg.toFixed(1)}° → ${triRes.targetAngleDeg.toFixed(1)}°`);
+                this.openCheckListModal('checks');
+              } else {
+                this.showToast(triRes.message || '無法依對角校正夾角');
+              }
+            });
+          }
+          row.querySelector('[data-action="edit"]').addEventListener('click', () => {
+            this.el.checkListModal.classList.add('hidden');
+            this.openKeypadForEditCheckLine(cl);
           });
+          row.querySelector('[data-action="del"]').addEventListener('click', () => {
+            this.store.deleteCheckLine(cl.id);
+            this.openCheckListModal('checks');
+          });
+          this.el.checkListContainer.appendChild(row);
         }
-        row.querySelector('[data-action="edit"]').addEventListener('click', () => {
-          this.el.checkListModal.classList.add('hidden');
-          this.openKeypadForEditCheckLine(cl);
-        });
-        row.querySelector('[data-action="del"]').addEventListener('click', () => {
-          this.store.deleteCheckLine(cl.id);
-          this.openCheckListModal();
-        });
-        this.el.checkListContainer.appendChild(row);
+      }
+    } else if (activeTab === 'furniture') {
+      this.el.listDrawerTitle.textContent = '家具與固定櫃配置清單';
+      this.el.listDrawerSub.textContent = '點牆線選「＋貼牆家具」，或切換「家具配置」於圖面點放';
+      this.el.btnAddCheckFromList.textContent = '＋ 切換「家具配置」放物件';
+
+      const movCount = furnList.filter((f) => f.kind !== 'fixed').length;
+      const fixCount = furnList.filter((f) => f.kind === 'fixed').length;
+      this.el.checkSummaryBar.innerHTML = `
+        <span class="summary-pill">共 ${furnList.length} 件物件</span>
+        <span class="summary-pill diff-ok">活動家具：${movCount}</span>
+        <span class="summary-pill diff-warn">固定櫃體：${fixCount}</span>
+      `;
+
+      if (furnList.length === 0) {
+        this.el.checkListContainer.innerHTML = `
+          <div class="empty-state">
+            尚未加入家具或固定櫃。<br/>
+            點底部「家具/梁 → 家具配置」後在圖面點一下，或點牆線選「＋ 貼牆家具」即可快速紀錄大小。
+          </div>
+        `;
+      } else {
+        for (const f of furnList) {
+          const kindTag = f.kind === 'fixed' ? '固定櫃 (A-CABN)' : '活動家具 (A-FURN)';
+          const hText = Number.isFinite(f.heightCm) && f.heightCm > 0 ? ` × H${formatCm(f.heightCm)}` : '';
+          const row = document.createElement('div');
+          row.className = 'list-item';
+          row.innerHTML = `
+            <div class="list-item-main">
+              <div class="list-item-title">${this.escapeHtml(f.name)}${f.note ? ` · ${this.escapeHtml(f.note)}` : ''}</div>
+              <div class="list-item-sub">${kindTag} · ${formatCm(f.widthCm)} × ${formatCm(f.depthCm)}${hText} cm · ${Math.round(f.angleDeg || 0)}°</div>
+            </div>
+            <div class="list-item-actions">
+              <button class="mini-btn" type="button" data-action="edit">編輯</button>
+              <button class="mini-btn danger" type="button" data-action="del">刪除</button>
+            </div>
+          `;
+          row.querySelector('[data-action="edit"]').addEventListener('click', () => {
+            this.el.checkListModal.classList.add('hidden');
+            this.openFurnitureModalForEdit(f);
+          });
+          row.querySelector('[data-action="del"]').addEventListener('click', () => {
+            this.store.deleteFurniture(f.id);
+            this.openCheckListModal('furniture');
+          });
+          this.el.checkListContainer.appendChild(row);
+        }
+      }
+    } else {
+      this.el.listDrawerTitle.textContent = '現場離線錄音記事';
+      this.el.listDrawerSub.textContent = '音檔存於本機 IndexedDB，不佔平面圖容量；建議回到辦公室下載備份';
+      this.el.btnAddCheckFromList.textContent = '🎙️ 立即新增現場錄音';
+
+      const totalSec = voiceNotes.reduce((acc, v) => acc + (Number(v.durationSec) || 0), 0);
+      const pinCount = voiceNotes.filter((v) => v && v.pin).length;
+      this.el.checkSummaryBar.innerHTML = `
+        <span class="summary-pill">共 ${voiceNotes.length} 段錄音</span>
+        <span class="summary-pill">總長 ${this.formatDurationSec(totalSec)}</span>
+        <span class="summary-pill diff-ok">圖面圖釘：${pinCount}</span>
+      `;
+
+      if (voiceNotes.length === 0) {
+        this.el.checkListContainer.innerHTML = `
+          <div class="empty-state">
+            目前尚無現場錄音。<br/>
+            直接點擊畫布右上角「🎙️ 錄音」或下方按鈕即可離線錄下現場難以繪圖的口述細節。
+          </div>
+        `;
+      } else {
+        for (const vn of voiceNotes) {
+          const pinText = vn.pin ? `📍 圖釘 (${formatCm(vn.pin.x)}, ${formatCm(vn.pin.y)})` : '僅存於清單';
+          const row = document.createElement('div');
+          row.className = 'list-item';
+          row.innerHTML = `
+            <div class="list-item-main">
+              <div class="list-item-title">${this.escapeHtml(vn.title)}</div>
+              <div class="list-item-sub">${this.formatDurationSec(vn.durationSec)} · ${pinText}</div>
+            </div>
+            <div class="list-item-actions">
+              <button class="mini-btn accent" type="button" data-action="play">播放 / 編輯</button>
+              <button class="mini-btn danger" type="button" data-action="del">刪除</button>
+            </div>
+          `;
+          row.querySelector('[data-action="play"]').addEventListener('click', () => {
+            this.el.checkListModal.classList.add('hidden');
+            this.openVoiceMemoModalForEdit(vn);
+          });
+          row.querySelector('[data-action="del"]').addEventListener('click', () => {
+            if (!window.confirm(`確定刪除「${vn.title}」嗎？`)) return;
+            this.store.deleteVoiceNote(vn.id);
+            this.openCheckListModal('voice');
+          });
+          this.el.checkListContainer.appendChild(row);
+        }
       }
     }
 
@@ -2288,8 +3118,17 @@ class MeasureApp {
     const p = this.store.project;
     const beams = (p.extensions && p.extensions.beams) || [];
     const ceilings = (p.extensions && p.extensions.ceilings) || [];
-    if (p.segments.length === 0 && (p.checkLines || []).length === 0 && beams.length === 0 && ceilings.length === 0) {
-      this.showToast('畫布尚無可匯出的線段');
+    const furniture = (p.extensions && p.extensions.furniture) || [];
+    const voicePins = ((p.extensions && p.extensions.voiceNotes) || []).filter((v) => v && v.pin);
+    if (
+      p.segments.length === 0 &&
+      (p.checkLines || []).length === 0 &&
+      beams.length === 0 &&
+      ceilings.length === 0 &&
+      furniture.length === 0 &&
+      voicePins.length === 0
+    ) {
+      this.showToast('畫布尚無可匯出的圖元');
       return;
     }
     syncCheckLines(p);

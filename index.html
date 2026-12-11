@@ -50,6 +50,19 @@
         <div id="toastBanner" class="toast-banner hidden"></div>
       </div>
 
+      <!-- 右上角現場錄音捷徑 -->
+      <div class="hud-top-right">
+        <button id="btnRecordVoice" class="hud-btn voice-rec-btn" type="button" title="一鍵開始或停止離線現場錄音">🎙️ 錄音</button>
+        <button id="btnCancelRecord" class="hud-btn danger-hud hidden" type="button" title="取消本次錄音">✕ 取消</button>
+        <button id="btnOpenVoiceList" class="hud-btn hidden" type="button" title="開啟現場錄音記事清單">記事 0</button>
+      </div>
+
+      <!-- 家具 / 外露梁模式切換浮動列（僅於物件模式下顯示） -->
+      <div id="objectSubBar" class="submode-bar hidden">
+        <button id="btnSubFurniture" class="submode-pill active" type="button">家具配置</button>
+        <button id="btnSubBeam" class="submode-pill" type="button">外露梁</button>
+      </div>
+
       <!-- 左下角動態比例尺 -->
       <div class="scale-hud" aria-hidden="true">
         <div id="scaleLabel" class="scale-label">100.0 cm</div>
@@ -79,8 +92,8 @@
         <span id="checkCountBadge" class="badge hidden">0</span>
       </button>
       <button id="modeBeam" class="nav-btn" type="button">
-        <span class="nav-icon">═</span>
-        <span class="nav-label">外露梁</span>
+        <span class="nav-icon">⊞</span>
+        <span class="nav-label">家具/梁</span>
         <span id="beamCountBadge" class="badge beam-badge hidden">0</span>
       </button>
       <button id="btnCheckList" class="nav-btn" type="button">
@@ -153,13 +166,14 @@
           </div>
         </div>
 
-        <!-- 方式 A：此牆門窗開口與中段 T 字分支入口 -->
+        <!-- 方式 A：此牆門窗開口、中段 T 字分支與貼牆家具入口 -->
         <div class="wall-inline-block">
           <div class="wall-inline-head">
-            <span class="option-label">門窗與分支</span>
-            <div class="wall-side-mini">
-              <button id="btnBranchWall" class="add-opening-btn branch-btn" type="button">┼ 中段分支</button>
-              <button id="btnAddOpening" class="add-opening-btn" type="button">＋ 新增門窗</button>
+            <span class="option-label">門窗與擴充</span>
+            <div class="wall-side-mini wrap-mini">
+              <button id="btnBranchWall" class="add-opening-btn branch-btn" type="button">┼ 分支</button>
+              <button id="btnAddOpening" class="add-opening-btn" type="button">＋ 門窗</button>
+              <button id="btnAddWallFurniture" class="add-opening-btn furn-btn" type="button">＋ 貼牆家具</button>
             </div>
           </div>
           <div id="segOpeningsList" class="opening-chips-list"></div>
@@ -516,15 +530,166 @@
     </div>
   </div>
 
-  <!-- 檢核線清單抽屜 -->
+  <!-- 簡易家具與固定櫃體設定彈窗 -->
+  <div id="furnitureModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="sheet-card">
+      <div class="sheet-header">
+        <div>
+          <h2 id="furnModalTitle" class="sheet-title">放置家具 / 固定櫃</h2>
+          <p id="furnModalSub" class="sheet-subtitle">選擇活動家具或固定櫃並填入長寬大小即可</p>
+        </div>
+        <button id="btnCloseFurnitureModal" class="text-btn" type="button">取消</button>
+      </div>
+
+      <div class="option-box">
+        <span class="option-label">類別（匯出自動分圖層）</span>
+        <div class="segmented-control" id="furnKindGroup">
+          <button class="seg-btn active" type="button" data-kind="movable">活動家具 (A-FURN)</button>
+          <button class="seg-btn" type="button" data-kind="fixed">固定櫃體 (A-CABN)</button>
+        </div>
+
+        <span class="option-label">常用名稱（點一下自動帶入參考尺寸）</span>
+        <div class="wall-chips-row" id="furnPresetTags">
+          <button class="wall-chip" type="button" data-kind="movable" data-name="餐桌" data-w="150" data-d="80" data-h="75">餐桌</button>
+          <button class="wall-chip" type="button" data-kind="movable" data-name="書桌" data-w="120" data-d="60" data-h="75">書桌</button>
+          <button class="wall-chip" type="button" data-kind="movable" data-name="沙發" data-w="220" data-d="90" data-h="85">沙發</button>
+          <button class="wall-chip" type="button" data-kind="movable" data-name="茶幾" data-w="110" data-d="60" data-h="42">茶幾</button>
+          <button class="wall-chip" type="button" data-kind="movable" data-name="雙人床" data-w="150" data-d="190" data-h="">雙人床</button>
+          <button class="wall-chip" type="button" data-kind="fixed" data-name="衣櫃" data-w="180" data-d="60" data-h="240">衣櫃</button>
+          <button class="wall-chip" type="button" data-kind="fixed" data-name="廚具" data-w="240" data-d="60" data-h="240">廚具</button>
+          <button class="wall-chip" type="button" data-kind="fixed" data-name="鞋櫃" data-w="120" data-d="40" data-h="110">鞋櫃</button>
+          <button class="wall-chip" type="button" data-kind="fixed" data-name="電器櫃" data-w="60" data-d="60" data-h="210">電器櫃</button>
+          <button class="wall-chip" type="button" data-kind="fixed" data-name="電視櫃" data-w="180" data-d="45" data-h="50">電視櫃</button>
+        </div>
+
+        <div class="two-col-inputs">
+          <label class="field-label">
+            <span>名稱</span>
+            <input id="furnNameInput" class="text-input" type="text" placeholder="例：餐桌、系統衣櫃" />
+          </label>
+          <label class="field-label">
+            <span>備註（選填）</span>
+            <input id="furnNoteInput" class="text-input" type="text" placeholder="例：現況保留、需拆清" />
+          </label>
+        </div>
+
+        <div class="three-col-inputs">
+          <label class="field-label">
+            <span>寬 / 長 W (cm)</span>
+            <input id="furnWidthInput" class="text-input" type="number" inputmode="decimal" step="1" min="5" max="3000" placeholder="120" />
+          </label>
+          <label class="field-label">
+            <span>深 D (cm)</span>
+            <input id="furnDepthInput" class="text-input" type="number" inputmode="decimal" step="1" min="5" max="3000" placeholder="60" />
+          </label>
+          <label class="field-label">
+            <span>高 H (選填)</span>
+            <input id="furnHeightInput" class="text-input" type="number" inputmode="decimal" step="1" min="0" max="1000" placeholder="cm" />
+          </label>
+        </div>
+      </div>
+
+      <!-- 貼牆放置設定（僅從牆線「＋ 貼牆家具」進入時顯示） -->
+      <div id="furnWallAttachBox" class="option-box hidden">
+        <span class="option-label">貼牆對齊方式</span>
+        <div class="segmented-control three-col" id="furnWallAlignGroup">
+          <button class="seg-btn" type="button" data-align="start">靠「起」點</button>
+          <button class="seg-btn active" type="button" data-align="center">牆段置中</button>
+          <button class="seg-btn" type="button" data-align="end">靠「終」點</button>
+        </div>
+        <div id="furnWallOffsetRow" class="wall-custom-row hidden">
+          <span class="option-label">距端點偏移 (cm，靠角填 0)</span>
+          <input id="furnWallOffsetInput" class="text-input wall-custom-wide" type="number" inputmode="decimal" step="1" min="0" placeholder="0" />
+        </div>
+        <span class="option-label">貼在牆的哪一側</span>
+        <div class="segmented-control" id="furnWallSideGroup">
+          <button class="seg-btn active" type="button" data-side="left">牆線左側</button>
+          <button class="seg-btn" type="button" data-side="right">牆線右側</button>
+        </div>
+      </div>
+
+      <!-- 自由角度設定（編輯或點畫布放置時顯示） -->
+      <div id="furnAngleBox" class="option-box">
+        <div class="wall-inline-head">
+          <span class="option-label">擺放角度（°）</span>
+          <div class="wall-side-mini">
+            <button id="btnFurnRotM45" class="side-chip" type="button">⟲ -45°</button>
+            <button id="btnFurnRotP45" class="side-chip" type="button">↻ +45°</button>
+            <button id="btnFurnRotP90" class="side-chip" type="button">↻ +90°</button>
+            <button id="btnFurnRot0" class="side-chip" type="button">0°</button>
+          </div>
+        </div>
+        <input id="furnAngleInput" class="text-input" type="number" inputmode="decimal" step="1" placeholder="0" />
+      </div>
+
+      <div class="wall-modal-actions">
+        <button id="btnSaveFurniture" class="primary-full-btn" type="button">儲存家具</button>
+        <div id="furnEditActionsRow" class="two-col-inputs hidden">
+          <button id="btnDuplicateFurniture" class="secondary-full-btn" type="button">複製一個</button>
+          <button id="btnDeleteFurniture" class="secondary-full-btn danger-text" type="button">刪除此物件</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 現場錄音記事 / 圖釘回放彈窗 -->
+  <div id="voiceMemoModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="sheet-card">
+      <div class="sheet-header">
+        <div>
+          <h2 id="voiceMemoTitleHead" class="sheet-title">現場錄音記事</h2>
+          <p id="voiceMemoSubHead" class="sheet-subtitle">音檔離線儲存於本機，不佔用圖紙文字容量</p>
+        </div>
+        <button id="btnCloseVoiceMemoModal" class="text-btn" type="button">關閉</button>
+      </div>
+
+      <div class="option-box">
+        <audio id="voiceAudioPlayer" class="voice-audio-player" controls preload="metadata"></audio>
+        <span class="option-label">常用主題標籤</span>
+        <div class="wall-chips-row" id="voiceQuickTags">
+          <button class="wall-chip" type="button" data-tag="水電管線">水電管線</button>
+          <button class="wall-chip" type="button" data-tag="冷氣排水">冷氣排水</button>
+          <button class="wall-chip" type="button" data-tag="樑柱異常">樑柱異常</button>
+          <button class="wall-chip" type="button" data-tag="漏水壁癌">漏水壁癌</button>
+          <button class="wall-chip" type="button" data-tag="屋主需求">屋主需求</button>
+          <button class="wall-chip" type="button" data-tag="拆清備註">拆清備註</button>
+        </div>
+        <label class="field-label">
+          <span>錄音標題／內容摘要</span>
+          <input id="voiceTitleInput" class="text-input" type="text" placeholder="例：冷氣排水孔在窗角右下方" />
+        </label>
+        <div class="wall-inline-head">
+          <span id="voicePinStatusLabel" class="option-hint">尚未釘在圖面（僅存於清單）</span>
+          <button id="btnUnpinVoice" class="side-chip hidden" type="button">取消圖釘</button>
+        </div>
+        <button id="btnPinVoiceOnCanvas" class="secondary-full-btn accent-outline-btn" type="button">📍 在畫布點一下標記圖釘位置</button>
+      </div>
+
+      <div class="wall-modal-actions">
+        <button id="btnSaveVoiceMemo" class="primary-full-btn" type="button">儲存錄音記事</button>
+        <div class="two-col-inputs">
+          <button id="btnDownloadVoiceAudio" class="secondary-full-btn" type="button">下載音檔備份</button>
+          <button id="btnDeleteVoiceMemo" class="secondary-full-btn danger-text" type="button">刪除錄音</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 檢核線 / 家具 / 錄音記事 整合清單抽屜 -->
   <div id="checkListModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="sheet-card list-card">
       <div class="sheet-header">
         <div>
-          <h2 class="sheet-title">空間十字 / 對角檢核表</h2>
-          <p class="sheet-subtitle">同一空間可加入多條十字線與斜向對角線進行誤差比對</p>
+          <h2 id="listDrawerTitle" class="sheet-title">空間檢核與記事清單</h2>
+          <p id="listDrawerSub" class="sheet-subtitle">統一查看檢核線、家具配置與現場離線錄音</p>
         </div>
         <button id="btnCloseCheckList" class="text-btn" type="button">關閉</button>
+      </div>
+
+      <div class="segmented-control three-col" id="listDrawerTabGroup">
+        <button class="seg-btn active" type="button" data-tab="checks">檢核線</button>
+        <button class="seg-btn" type="button" data-tab="furniture">家具 / 櫃</button>
+        <button class="seg-btn" type="button" data-tab="voice">🎙️ 錄音</button>
       </div>
 
       <div id="checkSummaryBar" class="summary-bar"></div>

@@ -13,6 +13,7 @@ import {
   syncCheckLines,
   syncBeams
 } from './geometry.js';
+import { deleteAudioBlob, deleteAudioBlobs } from './audioStore.js';
 
 const STORAGE_KEY = 'measure_pwa_store_v1';
 const MAX_HISTORY = 60;
@@ -59,7 +60,8 @@ export function createEmptyProject(name = '新丈量空間') {
       },
       furniture: [],
       ceilings: [],
-      beams: []
+      beams: [],
+      voiceNotes: []
     }
   };
 }
@@ -220,7 +222,8 @@ export function createSampleProject() {
           note: '外露大梁',
           layer: 'S-BEAM'
         }
-      ]
+      ],
+      voiceNotes: []
     }
   };
 }
@@ -234,6 +237,8 @@ export class MeasureStore {
     this.selectedCheckLineId = null;
     this.selectedBeamId = null;
     this.selectedCeilingZoneId = null;
+    this.selectedFurnitureId = null;
+    this.selectedVoiceNoteId = null;
     this.history = [];
     this.future = [];
     this.listeners = new Set();
@@ -313,7 +318,8 @@ export class MeasureStore {
         },
         furniture: Array.isArray(rawExt.furniture) ? rawExt.furniture : [],
         ceilings: Array.isArray(rawExt.ceilings) ? rawExt.ceilings : [],
-        beams: Array.isArray(rawExt.beams) ? rawExt.beams : []
+        beams: Array.isArray(rawExt.beams) ? rawExt.beams : [],
+        voiceNotes: Array.isArray(rawExt.voiceNotes) ? rawExt.voiceNotes : []
       }
     };
   }
@@ -368,6 +374,8 @@ export class MeasureStore {
     this.selectedCheckLineId = null;
     this.selectedBeamId = null;
     this.selectedCeilingZoneId = null;
+    this.selectedFurnitureId = null;
+    this.selectedVoiceNoteId = null;
     this.saveToStorage();
     this.notify();
     return true;
@@ -388,6 +396,8 @@ export class MeasureStore {
     this.selectedCheckLineId = null;
     this.selectedBeamId = null;
     this.selectedCeilingZoneId = null;
+    this.selectedFurnitureId = null;
+    this.selectedVoiceNoteId = null;
     this.saveToStorage();
     this.notify();
     return true;
@@ -929,6 +939,176 @@ export class MeasureStore {
     this.notify();
   }
 
+  // ==================== 簡易家具／固定櫃配置 ====================
+
+  addFurniture({
+    kind = 'movable',
+    name = '家具',
+    x = 0,
+    y = 0,
+    widthCm = 120,
+    depthCm = 60,
+    heightCm = null,
+    angleDeg = 0,
+    note = ''
+  }) {
+    this.pushHistory();
+    const p = this.project;
+    if (!Array.isArray(p.extensions.furniture)) p.extensions.furniture = [];
+    const normKind = kind === 'fixed' ? 'fixed' : 'movable';
+    const normAng = ((Number(angleDeg) || 0) % 360 + 360) % 360;
+    const item = {
+      id: makeId('furn'),
+      kind: normKind,
+      name: String(name || '').trim() || (normKind === 'fixed' ? '固定櫃' : '家具'),
+      x: round1(x),
+      y: round1(y),
+      widthCm: Math.max(5, Math.min(3000, round1(widthCm))),
+      depthCm: Math.max(5, Math.min(3000, round1(depthCm))),
+      heightCm: Number.isFinite(heightCm) && heightCm > 0 ? round1(heightCm) : null,
+      angleDeg: Math.round(normAng * 10) / 10,
+      note: String(note || '').trim(),
+      layer: normKind === 'fixed' ? 'A-CABN' : 'A-FURN'
+    };
+    p.extensions.furniture.push(item);
+    this.selectedFurnitureId = item.id;
+    this.selectedSegmentId = null;
+    this.selectedCheckLineId = null;
+    this.selectedBeamId = null;
+    this.selectedCeilingZoneId = null;
+    this.saveToStorage();
+    this.notify();
+    return item;
+  }
+
+  updateFurniture(furnitureId, patch, { recordHistory = true } = {}) {
+    const p = this.project;
+    const item = (p.extensions.furniture || []).find((f) => f.id === furnitureId);
+    if (!item) return false;
+    if (recordHistory) this.pushHistory();
+
+    if (patch.kind === 'movable' || patch.kind === 'fixed') {
+      item.kind = patch.kind;
+      item.layer = patch.kind === 'fixed' ? 'A-CABN' : 'A-FURN';
+    }
+    if (typeof patch.name === 'string' && patch.name.trim()) {
+      item.name = patch.name.trim();
+    }
+    if (Number.isFinite(patch.x)) item.x = round1(patch.x);
+    if (Number.isFinite(patch.y)) item.y = round1(patch.y);
+    if (Number.isFinite(patch.widthCm) && patch.widthCm >= 5) {
+      item.widthCm = Math.min(3000, round1(patch.widthCm));
+    }
+    if (Number.isFinite(patch.depthCm) && patch.depthCm >= 5) {
+      item.depthCm = Math.min(3000, round1(patch.depthCm));
+    }
+    if (patch.heightCm === null) {
+      item.heightCm = null;
+    } else if (Number.isFinite(patch.heightCm) && patch.heightCm > 0) {
+      item.heightCm = round1(patch.heightCm);
+    }
+    if (Number.isFinite(patch.angleDeg)) {
+      const normAng = ((Number(patch.angleDeg) % 360) + 360) % 360;
+      item.angleDeg = Math.round(normAng * 10) / 10;
+    }
+    if (typeof patch.note === 'string') {
+      item.note = patch.note.trim();
+    }
+
+    this.saveToStorage();
+    this.notify();
+    return true;
+  }
+
+  duplicateFurniture(furnitureId, offsetCm = 30) {
+    const p = this.project;
+    const src = (p.extensions.furniture || []).find((f) => f.id === furnitureId);
+    if (!src) return null;
+    return this.addFurniture({
+      kind: src.kind,
+      name: src.name,
+      x: src.x + offsetCm,
+      y: src.y - offsetCm,
+      widthCm: src.widthCm,
+      depthCm: src.depthCm,
+      heightCm: src.heightCm,
+      angleDeg: src.angleDeg,
+      note: src.note
+    });
+  }
+
+  deleteFurniture(furnitureId) {
+    this.pushHistory();
+    const p = this.project;
+    p.extensions.furniture = (p.extensions.furniture || []).filter((f) => f.id !== furnitureId);
+    if (this.selectedFurnitureId === furnitureId) this.selectedFurnitureId = null;
+    this.saveToStorage();
+    this.notify();
+  }
+
+  // ==================== 現場錄音記事（中繼資料） ====================
+
+  addVoiceNote({
+    id = makeId('vnote'),
+    audioId,
+    title = '',
+    durationSec = 0,
+    mimeType = 'audio/webm',
+    pin = null
+  }) {
+    const p = this.project;
+    if (!Array.isArray(p.extensions.voiceNotes)) p.extensions.voiceNotes = [];
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mm = String(now.getMinutes()).padStart(2, '0');
+    const entry = {
+      id,
+      audioId: audioId || id,
+      title: String(title || '').trim() || `現場錄音 ${hh}:${mm}`,
+      durationSec: Math.max(0, round1(durationSec)),
+      mimeType: String(mimeType || 'audio/webm'),
+      createdAt: now.toISOString(),
+      pin:
+        pin && Number.isFinite(pin.x) && Number.isFinite(pin.y)
+          ? { x: round1(pin.x), y: round1(pin.y) }
+          : null
+    };
+    p.extensions.voiceNotes.unshift(entry);
+    this.selectedVoiceNoteId = entry.id;
+    this.saveToStorage();
+    this.notify();
+    return entry;
+  }
+
+  updateVoiceNote(voiceNoteId, patch) {
+    const p = this.project;
+    const vn = (p.extensions.voiceNotes || []).find((v) => v.id === voiceNoteId);
+    if (!vn) return false;
+    if (typeof patch.title === 'string' && patch.title.trim()) {
+      vn.title = patch.title.trim();
+    }
+    if (patch.pin === null) {
+      vn.pin = null;
+    } else if (patch.pin && Number.isFinite(patch.pin.x) && Number.isFinite(patch.pin.y)) {
+      vn.pin = { x: round1(patch.pin.x), y: round1(patch.pin.y) };
+    }
+    this.saveToStorage();
+    this.notify();
+    return true;
+  }
+
+  deleteVoiceNote(voiceNoteId) {
+    const p = this.project;
+    const target = (p.extensions.voiceNotes || []).find((v) => v.id === voiceNoteId);
+    p.extensions.voiceNotes = (p.extensions.voiceNotes || []).filter((v) => v.id !== voiceNoteId);
+    if (this.selectedVoiceNoteId === voiceNoteId) this.selectedVoiceNoteId = null;
+    this.saveToStorage();
+    this.notify();
+    if (target && target.audioId) {
+      deleteAudioBlob(target.audioId);
+    }
+  }
+
   // 專案管理
   createNewProject(name) {
     const p = createEmptyProject(name || `空間 ${this.projects.length + 1}`);
@@ -962,6 +1142,8 @@ export class MeasureStore {
     this.selectedCheckLineId = null;
     this.selectedBeamId = null;
     this.selectedCeilingZoneId = null;
+    this.selectedFurnitureId = null;
+    this.selectedVoiceNoteId = null;
     this.restoreActiveNode();
     this.saveToStorage();
     this.notify();
@@ -980,6 +1162,11 @@ export class MeasureStore {
       this.clearCurrentProject();
       return;
     }
+    const doomed = this.projects.find((p) => p.id === projectId);
+    const doomedAudioIds =
+      doomed && doomed.extensions && Array.isArray(doomed.extensions.voiceNotes)
+        ? doomed.extensions.voiceNotes.map((v) => v.audioId).filter(Boolean)
+        : [];
     this.projects = this.projects.filter((p) => p.id !== projectId);
     if (this.activeProjectId === projectId) {
       this.activeProjectId = this.projects[0].id;
@@ -989,23 +1176,33 @@ export class MeasureStore {
     this.restoreActiveNode();
     this.saveToStorage();
     this.notify();
+    if (doomedAudioIds.length > 0) deleteAudioBlobs(doomedAudioIds);
   }
 
   clearCurrentProject() {
     this.pushHistory();
     const p = this.project;
+    const oldAudioIds =
+      p.extensions && Array.isArray(p.extensions.voiceNotes)
+        ? p.extensions.voiceNotes.map((v) => v.audioId).filter(Boolean)
+        : [];
     p.nodes = [];
     p.segments = [];
     p.checkLines = [];
+    p.extensions.furniture = [];
     p.extensions.ceilings = [];
     p.extensions.beams = [];
+    p.extensions.voiceNotes = [];
     p.extensions.ceilingBase = { mode: 'sh', heightCm: null, slabHeightCm: null, floorLevelCm: 0 };
     this.activeNodeId = null;
     this.selectedSegmentId = null;
     this.selectedCheckLineId = null;
     this.selectedBeamId = null;
     this.selectedCeilingZoneId = null;
+    this.selectedFurnitureId = null;
+    this.selectedVoiceNoteId = null;
     this.saveToStorage();
     this.notify();
+    if (oldAudioIds.length > 0) deleteAudioBlobs(oldAudioIds);
   }
 }

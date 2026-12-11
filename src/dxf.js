@@ -9,7 +9,8 @@ import {
   computeWallGeometries,
   computeOpeningGeometries,
   computeBeamGeometries,
-  computeProjectBounds
+  computeProjectBounds,
+  getFurnitureCorners
 } from './geometry.js';
 
 function pair(code, value) {
@@ -124,6 +125,8 @@ export function generateDxf(project) {
     { name: 'A-DOOR-WIN', color: 3, ltype: 'CONTINUOUS' },
     { name: 'A-CLNG', color: 6, ltype: 'DASHED' },
     { name: 'S-BEAM', color: 5, ltype: 'DASHED' },
+    { name: 'A-FURN', color: 92, ltype: 'DASHED' },
+    { name: 'A-CABN', color: 40, ltype: 'CONTINUOUS' },
     { name: 'A-DIM', color: 2, ltype: 'CONTINUOUS' },
     { name: 'A-CHECK', color: 4, ltype: 'DASHED' },
     { name: 'A-NOTE', color: 8, ltype: 'CONTINUOUS' }
@@ -398,6 +401,72 @@ export function generateDxf(project) {
       const bmNotePlace = computeTextPlacement(bg.p1, bg.p2, -textOffset * 0.9);
       emitText('A-NOTE', bmNotePlace.x, bmNotePlace.y, textHeight * 0.78, cleanBmNote, bmNotePlace.deg);
     }
+  });
+
+  // 5. 簡易家具／固定櫃體（活動家具 A-FURN 虛線框、固定家具 A-CABN 實線對角框）
+  const furnitureList = (project.extensions && project.extensions.furniture) || [];
+  furnitureList.forEach((f) => {
+    const isFixed = f.kind === 'fixed';
+    const layerName = f.layer || (isFixed ? 'A-CABN' : 'A-FURN');
+    const ltype = isFixed ? 'CONTINUOUS' : 'DASHED';
+    const corners = getFurnitureCorners(f);
+    for (let i = 0; i < 4; i++) {
+      const a = corners[i];
+      const b = corners[(i + 1) % 4];
+      out += pair(0, 'LINE');
+      out += pair(8, layerName);
+      out += pair(6, ltype);
+      out += pair(10, fmtCoord(a.x));
+      out += pair(20, fmtCoord(a.y));
+      out += pair(30, '0.000000');
+      out += pair(11, fmtCoord(b.x));
+      out += pair(21, fmtCoord(b.y));
+      out += pair(31, '0.000000');
+    }
+    if (isFixed) {
+      // 固定櫃體加畫標準對角斜線方便 AutoCAD 一眼識別為現況固定木作／廚具
+      out += pair(0, 'LINE');
+      out += pair(8, layerName);
+      out += pair(6, 'CONTINUOUS');
+      out += pair(10, fmtCoord(corners[0].x));
+      out += pair(20, fmtCoord(corners[0].y));
+      out += pair(30, '0.000000');
+      out += pair(11, fmtCoord(corners[2].x));
+      out += pair(21, fmtCoord(corners[2].y));
+      out += pair(31, '0.000000');
+    }
+
+    let deg = Number(f.angleDeg) || 0;
+    while (deg > 90) deg -= 180;
+    while (deg <= -90) deg += 180;
+    const hTag = Number.isFinite(f.heightCm) && f.heightCm > 0 ? ` H:${formatCm(f.heightCm)}` : '';
+    const fLabel = `${sanitizeDxfText(f.name) || (isFixed ? 'CAB' : 'FURN')} ${formatCm(f.widthCm)}x${formatCm(f.depthCm)}${hTag}`;
+    const labelH = Math.max(3.2, Math.min(textHeight * 0.78, Math.min(f.widthCm, f.depthCm) * 0.28));
+    emitText(layerName, f.x, f.y, labelH, fLabel, deg);
+
+    const cleanNote = sanitizeDxfText(f.note);
+    if (cleanNote) {
+      const rad = (deg * Math.PI) / 180;
+      const offDist = labelH * 1.35;
+      emitText('A-NOTE', f.x + Math.sin(rad) * offDist, f.y - Math.cos(rad) * offDist, labelH * 0.9, cleanNote, deg);
+    }
+  });
+
+  // 6. 現場錄音圖釘參考標記（A-NOTE，方便於圖面核對現場錄音位置）
+  const voicePins = ((project.extensions && project.extensions.voiceNotes) || []).filter(
+    (v) => v && v.pin && Number.isFinite(v.pin.x) && Number.isFinite(v.pin.y)
+  );
+  voicePins.forEach((vn, idx) => {
+    out += pair(0, 'CIRCLE');
+    out += pair(8, 'A-NOTE');
+    out += pair(10, fmtCoord(vn.pin.x));
+    out += pair(20, fmtCoord(vn.pin.y));
+    out += pair(30, '0.000000');
+    out += pair(40, '8.000000');
+    const sec = Math.round(Number(vn.durationSec) || 0);
+    const durTag = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+    const titleTag = sanitizeDxfText(vn.title) || `Memo ${idx + 1}`;
+    emitText('A-NOTE', vn.pin.x, vn.pin.y + 14, textHeight * 0.72, `[VOICE#${idx + 1} ${durTag}] ${titleTag}`, 0);
   });
 
   out += pair(0, 'ENDSEC');
