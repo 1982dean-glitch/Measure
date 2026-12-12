@@ -96,12 +96,43 @@
         </div>
       </div>
 
-      <!-- 下方大拇指熱區控制列：左下「參數·圖層」＋ 右下「復原/重做」 -->
+      <!-- 下方大拇指熱區控制列：左下「參數·圖層」或「選取物件快捷列」＋ 右下「復原/重做」 -->
       <div class="hud-bottom-hub">
         <button id="btnParamDrawer" class="glass-pill param-drawer-btn" type="button" title="展開繪圖參數與圖層開關">
           <span id="paramSummaryText">🎛 45° · 12cm · 圖層</span>
           <span id="paramDrawerArrow" class="chevron">▴</span>
         </button>
+
+        <!-- 選取物件／牆線／門窗時即時浮出的快捷操作列 -->
+        <div id="selectionQuickBar" class="selection-quick-bar hidden">
+          <!-- 選取牆線：快速左/中/右偏心切換 -->
+          <div id="segQuickActions" class="quick-group hidden">
+            <button class="quick-chip-btn" type="button" data-wall-side="left">左</button>
+            <button class="quick-chip-btn" type="button" data-wall-side="center">中</button>
+            <button class="quick-chip-btn" type="button" data-wall-side="right">右</button>
+            <button id="btnQuickEditSeg" class="quick-chip-btn accent" type="button">✎ 尺寸</button>
+            <button id="btnQuickCloseSel1" class="quick-chip-btn muted" type="button" aria-label="取消選取">✕</button>
+          </div>
+
+          <!-- 選取家具：移動提示 / 旋轉 / 鏡射 / 複製 / 編輯 -->
+          <div id="furnQuickActions" class="quick-group hidden">
+            <button id="btnQuickMoveFurn" class="quick-chip-btn" type="button" title="按住家具可直接拖曳移動">✥ 移動</button>
+            <button id="btnQuickRotFurn" class="quick-chip-btn" type="button">↻ 45°</button>
+            <button id="btnQuickMirrorFurn" class="quick-chip-btn" type="button">⇄ 鏡射</button>
+            <button id="btnQuickDupFurn" class="quick-chip-btn" type="button">⧉ 複製</button>
+            <button id="btnQuickEditFurn" class="quick-chip-btn accent" type="button">✎ 編輯</button>
+            <button id="btnQuickCloseSel2" class="quick-chip-btn muted" type="button" aria-label="取消選取">✕</button>
+          </div>
+
+          <!-- 選取門窗：單開門開向與絞鏈一鍵翻轉 -->
+          <div id="openingQuickActions" class="quick-group hidden">
+            <button id="btnQuickFlipSwing" class="quick-chip-btn accent" type="button">⇄ 內外開</button>
+            <button id="btnQuickFlipHinge" class="quick-chip-btn" type="button">⟲ 絞鏈</button>
+            <button id="btnQuickEditOpening" class="quick-chip-btn" type="button">✎ 編輯</button>
+            <button id="btnQuickCloseSel3" class="quick-chip-btn muted" type="button" aria-label="取消選取">✕</button>
+          </div>
+        </div>
+
         <div class="undo-redo-pills">
           <button id="btnUndo" class="glass-circle-btn" type="button" title="復原" aria-label="復原">↶</button>
           <button id="btnRedo" class="glass-circle-btn" type="button" title="重做" aria-label="重做">↷</button>

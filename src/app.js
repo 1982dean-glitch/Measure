@@ -96,6 +96,22 @@ class MeasureApp {
       btnParamDrawer: document.getElementById('btnParamDrawer'),
       paramSummaryText: document.getElementById('paramSummaryText'),
       paramDrawerArrow: document.getElementById('paramDrawerArrow'),
+      selectionQuickBar: document.getElementById('selectionQuickBar'),
+      segQuickActions: document.getElementById('segQuickActions'),
+      btnQuickEditSeg: document.getElementById('btnQuickEditSeg'),
+      btnQuickCloseSel1: document.getElementById('btnQuickCloseSel1'),
+      furnQuickActions: document.getElementById('furnQuickActions'),
+      btnQuickMoveFurn: document.getElementById('btnQuickMoveFurn'),
+      btnQuickRotFurn: document.getElementById('btnQuickRotFurn'),
+      btnQuickMirrorFurn: document.getElementById('btnQuickMirrorFurn'),
+      btnQuickDupFurn: document.getElementById('btnQuickDupFurn'),
+      btnQuickEditFurn: document.getElementById('btnQuickEditFurn'),
+      btnQuickCloseSel2: document.getElementById('btnQuickCloseSel2'),
+      openingQuickActions: document.getElementById('openingQuickActions'),
+      btnQuickFlipSwing: document.getElementById('btnQuickFlipSwing'),
+      btnQuickFlipHinge: document.getElementById('btnQuickFlipHinge'),
+      btnQuickEditOpening: document.getElementById('btnQuickEditOpening'),
+      btnQuickCloseSel3: document.getElementById('btnQuickCloseSel3'),
       paramDrawerPanel: document.getElementById('paramDrawerPanel'),
       btnCloseParamDrawer: document.getElementById('btnCloseParamDrawer'),
       btnAngleSnap: document.getElementById('btnAngleSnap'),
@@ -335,6 +351,15 @@ class MeasureApp {
       onSelectFurniture: (furn) => {
         this.openFurnitureModalForEdit(furn);
       },
+      onQuickSetWallSide: (segmentId, side) => {
+        if (this.store.setSegmentWallOffset(segmentId, side)) {
+          const label = side === 'left' ? '左側' : side === 'center' ? '置中' : '右側';
+          this.showToast(`牆厚偏心已切換：${label}`);
+        }
+      },
+      onEditOpening: (segmentId, openingId) => {
+        this.openOpeningModal(segmentId, openingId);
+      },
       onSelectVoicePin: (vn) => {
         this.openVoiceMemoModalForEdit(vn);
       },
@@ -435,6 +460,13 @@ class MeasureApp {
         return;
       }
 
+      // 若畫布上有選取中的物件（牆線/家具/門窗），系統返回先取消選取
+      if (this.store.selectedSegmentId || this.store.selectedFurnitureId || this.store.selectedOpening) {
+        this.store.clearSelections();
+        if (depth === 0) this.pushBackGuard();
+        return;
+      }
+
       // 2. 不自動觸發 Undo（防止側滑誤退步驟），僅保留 2 秒內連滑兩次返回才離開的防誤觸保護
       const now = Date.now();
       if (now - this.lastEmptyBackAt < 2000) {
@@ -478,6 +510,68 @@ class MeasureApp {
 
     this.el.btnCloseParamDrawer.addEventListener('click', () => this.closeFloatingPanels());
     this.el.canvas.addEventListener('pointerdown', () => this.closeFloatingPanels(), { passive: true });
+
+    // 底部選取物件／牆線／門窗快捷列事件
+    this.el.segQuickActions.querySelectorAll('[data-wall-side]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const segId = this.store.selectedSegmentId;
+        if (!segId) return;
+        const side = btn.dataset.wallSide;
+        if (this.store.setSegmentWallOffset(segId, side)) {
+          const label = side === 'left' ? '左側' : side === 'center' ? '置中' : '右側';
+          this.showToast(`已切換牆厚偏心：${label}`);
+        }
+      });
+    });
+    this.el.btnQuickEditSeg.addEventListener('click', () => {
+      const seg = this.store.project.segments.find((s) => s.id === this.store.selectedSegmentId);
+      if (seg) this.openKeypadForEditSegment(seg);
+    });
+    this.el.btnQuickMoveFurn.addEventListener('click', () => {
+      this.showToast('請直接按住藍框家具拖曳即可自由移動');
+    });
+    this.el.btnQuickRotFurn.addEventListener('click', () => {
+      const f = (this.store.project.extensions.furniture || []).find((x) => x.id === this.store.selectedFurnitureId);
+      if (!f) return;
+      const nextAng = (((Number(f.angleDeg) || 0) + 45) % 360 + 360) % 360;
+      this.store.updateFurniture(f.id, { angleDeg: nextAng });
+      this.showToast(`已旋轉至 ${Math.round(nextAng)}°`);
+    });
+    this.el.btnQuickMirrorFurn.addEventListener('click', () => {
+      const fId = this.store.selectedFurnitureId;
+      if (fId && this.store.mirrorFurniture(fId)) {
+        this.showToast('已鏡射翻轉物件');
+      }
+    });
+    this.el.btnQuickDupFurn.addEventListener('click', () => {
+      const fId = this.store.selectedFurnitureId;
+      if (!fId) return;
+      const copy = this.store.duplicateFurniture(fId, 35);
+      if (copy) this.showToast(`已複製「${copy.name}」，按住即可拖移`);
+    });
+    this.el.btnQuickEditFurn.addEventListener('click', () => {
+      const f = (this.store.project.extensions.furniture || []).find((x) => x.id === this.store.selectedFurnitureId);
+      if (f) this.openFurnitureModalForEdit(f);
+    });
+    this.el.btnQuickFlipSwing.addEventListener('click', () => {
+      const sel = this.store.selectedOpening;
+      if (!sel) return;
+      const op = this.store.flipOpeningSwing(sel.segmentId, sel.openingId);
+      if (op) this.showToast(`門開向已翻轉為${op.swingSide === 'left' ? '左側開' : '右側開'}`);
+    });
+    this.el.btnQuickFlipHinge.addEventListener('click', () => {
+      const sel = this.store.selectedOpening;
+      if (!sel) return;
+      const op = this.store.flipOpeningHinge(sel.segmentId, sel.openingId);
+      if (op) this.showToast(`門絞鏈已切換至${op.hingeSide === 'end' ? '靠「終」端' : '靠「起」端'}`);
+    });
+    this.el.btnQuickEditOpening.addEventListener('click', () => {
+      const sel = this.store.selectedOpening;
+      if (sel) this.openOpeningModal(sel.segmentId, sel.openingId);
+    });
+    [this.el.btnQuickCloseSel1, this.el.btnQuickCloseSel2, this.el.btnQuickCloseSel3].forEach((btn) => {
+      btn.addEventListener('click', () => this.store.clearSelections());
+    });
 
     // 復原與重做、全圖縮放、DXF 匯出
     this.el.btnUndo.addEventListener('click', () => {
@@ -1221,6 +1315,40 @@ class MeasureApp {
     const isParamOpen = !this.el.paramDrawerPanel.classList.contains('hidden');
     this.el.btnParamDrawer.classList.toggle('active', isParamOpen || !allLayersOn || this.mode === 'pan');
     this.el.paramDrawerArrow.textContent = isParamOpen ? '▾' : '▴';
+
+    // 底部左下動態切換：「選取物件快捷列」vs「🎛 參數·圖層膠囊」
+    const selSeg = this.store.selectedSegmentId
+      ? p.segments.find((s) => s.id === this.store.selectedSegmentId && !s.isBridge)
+      : null;
+    const selFurn = this.store.selectedFurnitureId
+      ? (p.extensions.furniture || []).find((f) => f.id === this.store.selectedFurnitureId)
+      : null;
+    let selOp = null;
+    if (this.store.selectedOpening) {
+      const oSeg = p.segments.find((s) => s.id === this.store.selectedOpening.segmentId);
+      const oItem = oSeg && Array.isArray(oSeg.openings)
+        ? oSeg.openings.find((o) => o.id === this.store.selectedOpening.openingId)
+        : null;
+      if (oSeg && oItem) selOp = oItem;
+    }
+
+    const hasQuickSelection = Boolean(selSeg || selFurn || selOp);
+    this.el.btnParamDrawer.classList.toggle('hidden', hasQuickSelection);
+    this.el.selectionQuickBar.classList.toggle('hidden', !hasQuickSelection);
+    this.el.segQuickActions.classList.toggle('hidden', !selSeg);
+    this.el.furnQuickActions.classList.toggle('hidden', !selFurn);
+    this.el.openingQuickActions.classList.toggle('hidden', !selOp);
+
+    if (selSeg) {
+      const curSide = selSeg.wall && selSeg.wall.thicknessCm > 0 ? (selSeg.wall.offsetSide || 'right') : null;
+      this.el.segQuickActions.querySelectorAll('[data-wall-side]').forEach((btn) => {
+        btn.classList.toggle('active', curSide === btn.dataset.wallSide);
+      });
+    } else if (selOp) {
+      const isDoor = selOp.kind === 'door';
+      this.el.btnQuickFlipSwing.classList.toggle('hidden', !isDoor);
+      this.el.btnQuickFlipHinge.classList.toggle('hidden', !isDoor);
+    }
 
     this.renderLayerModalUi();
 

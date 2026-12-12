@@ -241,6 +241,7 @@ export class MeasureStore {
     this.selectedCeilingZoneId = null;
     this.selectedFurnitureId = null;
     this.selectedVoiceNoteId = null;
+    this.selectedOpening = null;
     this.history = [];
     this.future = [];
     this.listeners = new Set();
@@ -378,6 +379,7 @@ export class MeasureStore {
     this.selectedCeilingZoneId = null;
     this.selectedFurnitureId = null;
     this.selectedVoiceNoteId = null;
+    this.selectedOpening = null;
     this.saveToStorage();
     this.notify();
     return true;
@@ -400,6 +402,7 @@ export class MeasureStore {
     this.selectedCeilingZoneId = null;
     this.selectedFurnitureId = null;
     this.selectedVoiceNoteId = null;
+    this.selectedOpening = null;
     this.saveToStorage();
     this.notify();
     return true;
@@ -534,10 +537,69 @@ export class MeasureStore {
     this.activeNodeId = snapEndNodeId && eNode.id === snapEndNodeId ? null : eNode.id;
     this.selectedSegmentId = null;
     this.selectedCheckLineId = null;
+    this.selectedOpening = null;
     this.saveToStorage();
     this.notify();
 
     return { segment: seg, closureGapCm, closedToExisting: eNode.id === snapEndNodeId };
+  }
+
+  clearSelections({ notify = true } = {}) {
+    const hadAny = Boolean(
+      this.selectedSegmentId ||
+        this.selectedCheckLineId ||
+        this.selectedBeamId ||
+        this.selectedCeilingZoneId ||
+        this.selectedFurnitureId ||
+        this.selectedVoiceNoteId ||
+        this.selectedOpening
+    );
+    this.selectedSegmentId = null;
+    this.selectedCheckLineId = null;
+    this.selectedBeamId = null;
+    this.selectedCeilingZoneId = null;
+    this.selectedFurnitureId = null;
+    this.selectedVoiceNoteId = null;
+    this.selectedOpening = null;
+    if (notify && hadAny) this.notify();
+  }
+
+  selectSegment(segmentId) {
+    this.clearSelections({ notify: false });
+    this.selectedSegmentId = segmentId;
+    this.notify();
+  }
+
+  selectFurniture(furnitureId) {
+    this.clearSelections({ notify: false });
+    this.selectedFurnitureId = furnitureId;
+    this.notify();
+  }
+
+  selectOpening(segmentId, openingId) {
+    this.clearSelections({ notify: false });
+    this.selectedOpening = { segmentId, openingId };
+    this.notify();
+  }
+
+  // 即時切換單段牆線的偏心位置（left / center / right），若原本為單線則帶入預設牆厚
+  setSegmentWallOffset(segmentId, offsetSide) {
+    const p = this.project;
+    const seg = p.segments.find((s) => s.id === segmentId);
+    if (!seg || seg.isBridge) return false;
+    const side = offsetSide === 'left' || offsetSide === 'center' ? offsetSide : 'right';
+    this.pushHistory();
+    if (seg.wall && Number.isFinite(seg.wall.thicknessCm) && seg.wall.thicknessCm > 0) {
+      seg.wall = { thicknessCm: round1(seg.wall.thicknessCm), offsetSide: side };
+    } else {
+      const dw = p.settings && p.settings.defaultWall;
+      const t = dw && Number.isFinite(dw.thicknessCm) && dw.thicknessCm > 0 ? round1(dw.thicknessCm) : 12.0;
+      seg.wall = { thicknessCm: t, offsetSide: side };
+    }
+    syncWallBridgesInProject(p);
+    this.saveToStorage();
+    this.notify();
+    return true;
   }
 
   // 修改既有線段尺寸、牆厚與矮牆高度（雙模式：shift_downstream / move_end_only）
@@ -665,9 +727,38 @@ export class MeasureStore {
     const seg = p.segments.find((s) => s.id === segmentId);
     if (!seg || !Array.isArray(seg.openings)) return false;
     seg.openings = seg.openings.filter((o) => o.id !== openingId);
+    if (this.selectedOpening && this.selectedOpening.openingId === openingId) {
+      this.selectedOpening = null;
+    }
     this.saveToStorage();
     this.notify();
     return true;
+  }
+
+  // 即時翻轉單開門的內外開向（left <-> right）
+  flipOpeningSwing(segmentId, openingId) {
+    const seg = this.project.segments.find((s) => s.id === segmentId);
+    if (!seg || !Array.isArray(seg.openings)) return false;
+    const op = seg.openings.find((o) => o.id === openingId);
+    if (!op || op.kind !== 'door') return false;
+    this.pushHistory();
+    op.swingSide = op.swingSide === 'right' ? 'left' : 'right';
+    this.saveToStorage();
+    this.notify();
+    return op;
+  }
+
+  // 即時翻轉單開門的絞鏈端點（start <-> end）
+  flipOpeningHinge(segmentId, openingId) {
+    const seg = this.project.segments.find((s) => s.id === segmentId);
+    if (!seg || !Array.isArray(seg.openings)) return false;
+    const op = seg.openings.find((o) => o.id === openingId);
+    if (!op || op.kind !== 'door') return false;
+    this.pushHistory();
+    op.hingeSide = op.hingeSide === 'end' ? 'start' : 'end';
+    this.saveToStorage();
+    this.notify();
+    return op;
   }
 
   deleteSegment(segmentId) {
@@ -1044,6 +1135,62 @@ export class MeasureStore {
     });
   }
 
+  // 鏡射家具位置與角度：優先依空間牆面中心線對稱鏡射；若已置中或無牆面則沿自身法向翻面
+  mirrorFurniture(furnitureId) {
+    const p = this.project;
+    const src = (p.extensions.furniture || []).find((f) => f.id === furnitureId);
+    if (!src) return false;
+    this.pushHistory();
+
+    let bounds = null;
+    if (Array.isArray(p.nodes) && p.nodes.length >= 2) {
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const n of p.nodes) {
+        minX = Math.min(minX, n.x);
+        minY = Math.min(minY, n.y);
+        maxX = Math.max(maxX, n.x);
+        maxY = Math.max(maxY, n.y);
+      }
+      if (Number.isFinite(minX)) {
+        bounds = { minX, minY, maxX, maxY, width: maxX - minX, height: maxY - minY };
+      }
+    }
+    const curAng = Number(src.angleDeg) || 0;
+
+    if (bounds && bounds.width >= 20) {
+      const midX = (bounds.minX + bounds.maxX) / 2;
+      const midY = (bounds.minY + bounds.maxY) / 2;
+      if (Math.abs(src.x - midX) > 4) {
+        src.x = round1(2 * midX - src.x);
+        src.angleDeg = Math.round((((180 - curAng) % 360) + 360) % 360 * 10) / 10;
+      } else if (bounds.height >= 20 && Math.abs(src.y - midY) > 4) {
+        src.y = round1(2 * midY - src.y);
+        src.angleDeg = Math.round((((-curAng) % 360) + 360) % 360 * 10) / 10;
+      } else {
+        const rad = degToRad(curAng);
+        const nx = -Math.sin(rad);
+        const ny = Math.cos(rad);
+        src.x = round1(src.x + nx * src.depthCm);
+        src.y = round1(src.y + ny * src.depthCm);
+        src.angleDeg = Math.round((((curAng + 180) % 360) + 360) % 360 * 10) / 10;
+      }
+    } else {
+      const rad = degToRad(curAng);
+      const nx = -Math.sin(rad);
+      const ny = Math.cos(rad);
+      src.x = round1(src.x + nx * src.depthCm);
+      src.y = round1(src.y + ny * src.depthCm);
+      src.angleDeg = Math.round((((curAng + 180) % 360) + 360) % 360 * 10) / 10;
+    }
+
+    this.saveToStorage();
+    this.notify();
+    return true;
+  }
+
   deleteFurniture(furnitureId) {
     this.pushHistory();
     const p = this.project;
@@ -1151,6 +1298,7 @@ export class MeasureStore {
     this.selectedCeilingZoneId = null;
     this.selectedFurnitureId = null;
     this.selectedVoiceNoteId = null;
+    this.selectedOpening = null;
     this.restoreActiveNode();
     this.saveToStorage();
     this.notify();
@@ -1208,6 +1356,7 @@ export class MeasureStore {
     this.selectedCeilingZoneId = null;
     this.selectedFurnitureId = null;
     this.selectedVoiceNoteId = null;
+    this.selectedOpening = null;
     this.saveToStorage();
     this.notify();
     if (oldAudioIds.length > 0) deleteAudioBlobs(oldAudioIds);

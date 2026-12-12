@@ -1951,3 +1951,81 @@ export function findNearestVoicePin(worldPt, project, view, thresholdPx = 22) {
   }
   return best ? { voiceNote: best, dist: bestDist } : null;
 }
+
+// 尋找點擊的門窗開口（含單開門門扇線與門窗框線段）
+export function findNearestOpening(worldPt, project, view, thresholdPx = 20) {
+  const maxWorldDist = thresholdPx / view.scale;
+  const openings = computeOpeningGeometries(project);
+  let best = null;
+  let bestDist = maxWorldDist;
+
+  for (const og of openings) {
+    let minD = projectPointToSegment(worldPt, og.mid1, og.mid2).dist;
+    for (const [la, lb] of og.lines || []) {
+      const ld = projectPointToSegment(worldPt, la, lb).dist;
+      if (ld < minD) minD = ld;
+    }
+    if (og.arc) {
+      // 門扇開合扇區內若落在 90° 弧形半徑範圍也可輕鬆點中
+      const dx = worldPt.x - og.arc.cx;
+      const dy = worldPt.y - og.arc.cy;
+      const r = Math.hypot(dx, dy);
+      if (r <= og.arc.radius + maxWorldDist * 0.4) {
+        const ang = radToDeg(Math.atan2(dy, dx));
+        const span = normalizeDeg(og.arc.endDeg - og.arc.startDeg);
+        const rel = normalizeDeg(ang - og.arc.startDeg);
+        if (rel <= span + 6) {
+          minD = Math.min(minD, Math.abs(r - og.arc.radius * 0.65) * 0.5);
+        }
+      }
+    }
+    if (minD <= bestDist) {
+      bestDist = minD;
+      best = { segment: og.segment, opening: og.opening, geom: og, dist: minD };
+    }
+  }
+  return best;
+}
+
+// 計算選取牆線中段兩側的可點擊「左 / 右偏心方向手柄」世界座標
+export function getWallSideHandlePositions(segment, nodeMap, view) {
+  if (!segment || segment.isBridge) return null;
+  const ep = getSegmentEndpoints(segment, nodeMap);
+  if (!ep) return null;
+  const len = distance(ep.p1, ep.p2);
+  if (len < 1e-6) return null;
+
+  const ux = (ep.p2.x - ep.p1.x) / len;
+  const uy = (ep.p2.y - ep.p1.y) / len;
+  const nx = -uy;
+  const ny = ux;
+  const mid = { x: (ep.p1.x + ep.p2.x) / 2, y: (ep.p1.y + ep.p2.y) / 2 };
+
+  const range = getWallOffsetRange(segment.wall);
+  const dPos = range ? range.dPos : 0;
+  const dNeg = range ? range.dNeg : 0;
+  const padWorld = 24 / Math.max(0.05, view.scale);
+
+  return {
+    mid,
+    u: { x: ux, y: uy },
+    n: { x: nx, y: ny },
+    leftPos: { x: mid.x + nx * (dPos + padWorld), y: mid.y + ny * (dPos + padWorld) },
+    rightPos: { x: mid.x + nx * (dNeg - padWorld), y: mid.y + ny * (dNeg - padWorld) }
+  };
+}
+
+// 檢查點擊是否命中選取牆線兩側的「偏心方向手柄」（回傳 'left' | 'right' | null）
+export function findHitWallSideHandle(worldPt, project, segmentId, view, radiusPx = 22) {
+  if (!segmentId || !project) return null;
+  const seg = project.segments.find((s) => s.id === segmentId);
+  if (!seg) return null;
+  const handles = getWallSideHandlePositions(seg, getNodeMap(project), view);
+  if (!handles) return null;
+  const maxD = radiusPx / view.scale;
+  const dL = distance(worldPt, handles.leftPos);
+  const dR = distance(worldPt, handles.rightPos);
+  if (dL <= maxD && dL <= dR) return 'left';
+  if (dR <= maxD) return 'right';
+  return null;
+}

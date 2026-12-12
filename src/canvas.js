@@ -17,6 +17,9 @@ import {
   findNearestCeilingZone,
   findNearestFurniture,
   findNearestVoicePin,
+  findNearestOpening,
+  getWallSideHandlePositions,
+  findHitWallSideHandle,
   evaluateCheckLine,
   snapCheckEndpoint,
   detectWallCrossing,
@@ -327,6 +330,35 @@ export class MeasureCanvas {
         moved: false
       };
       return;
+    }
+
+    // 若已選取某家具（亮藍框狀態）且手指標準到該家具，任意非平移模式下皆可直接單指拖移位置
+    if (
+      this.store.selectedFurnitureId &&
+      (this.mode === 'draw' || this.mode === 'furniture')
+    ) {
+      const hitSelFurn = findNearestFurniture(
+        worldPt,
+        project,
+        this.view,
+        18,
+        (f) => f.id === this.store.selectedFurnitureId && this.isFurnitureVisible(f)
+      );
+      if (hitSelFurn) {
+        this.dragState = {
+          kind: 'drag-furniture',
+          pointerId: e.pointerId,
+          downScreen: pt,
+          moved: false,
+          furnitureId: hitSelFurn.furniture.id,
+          startX: hitSelFurn.furniture.x,
+          startY: hitSelFurn.furniture.y,
+          grabWorld: worldPt,
+          historyPushed: false
+        };
+        this.render();
+        return;
+      }
     }
 
     if (this.mode === 'draw') {
@@ -789,16 +821,21 @@ export class MeasureCanvas {
   handleTap(worldPt) {
     const project = this.store.project;
 
-    // 優先檢查是否點到現場錄音圖釘（位置標記點，隱藏時略過避免誤觸）
+    // 0. 若目前有選取牆線，優先檢查是否點擊牆線兩側的「偏心方向箭頭手柄」
+    if (this.store.selectedSegmentId) {
+      const hitSide = findHitWallSideHandle(worldPt, project, this.store.selectedSegmentId, this.view, 24);
+      if (hitSide && this.cb && this.cb.onQuickSetWallSide) {
+        this.cb.onQuickSetWallSide(this.store.selectedSegmentId, hitSide);
+        return true;
+      }
+    }
+
+    // 1. 優先檢查是否點到現場錄音圖釘（位置標記點，隱藏時略過避免誤觸）
     if (this.layerVisibility.voicePins) {
       const hitPin = findNearestVoicePin(worldPt, project, this.view, 22);
       if (hitPin) {
+        this.store.clearSelections({ notify: false });
         this.store.selectedVoiceNoteId = hitPin.voiceNote.id;
-        this.store.selectedSegmentId = null;
-        this.store.selectedCheckLineId = null;
-        this.store.selectedBeamId = null;
-        this.store.selectedCeilingZoneId = null;
-        this.store.selectedFurnitureId = null;
         if (this.cb && this.cb.onSelectVoicePin) {
           this.cb.onSelectVoicePin(hitPin.voiceNote);
         }
@@ -806,7 +843,7 @@ export class MeasureCanvas {
       }
     }
 
-    // 錄音圖釘擺放模式：在畫布任一點一下即落點
+    // 2. 錄音圖釘擺放模式：在畫布任一點一下即落點
     if (this.mode === 'voice_pin') {
       if (this.cb && this.cb.onPlaceVoicePinAt) {
         this.cb.onPlaceVoicePinAt(worldPt);
@@ -814,15 +851,12 @@ export class MeasureCanvas {
       return true;
     }
 
-    // 若開啟顯示檢核線，先檢查是否點到檢核線
+    // 3. 若開啟顯示檢核線，檢查是否點到檢核線
     if (this.layerVisibility.checks) {
       const hitCheck = findNearestCheckLine(worldPt, project, this.view, 22);
       if (hitCheck) {
+        this.store.clearSelections({ notify: false });
         this.store.selectedCheckLineId = hitCheck.checkLine.id;
-        this.store.selectedSegmentId = null;
-        this.store.selectedBeamId = null;
-        this.store.selectedCeilingZoneId = null;
-        this.store.selectedFurnitureId = null;
         if (this.cb && this.cb.onSelectCheckLine) {
           this.cb.onSelectCheckLine(hitCheck.checkLine);
         }
@@ -830,15 +864,12 @@ export class MeasureCanvas {
       }
     }
 
-    // 檢查是否點到外露梁（隱藏時不攔截點擊）
+    // 4. 檢查是否點到外露梁（隱藏時不攔截點擊）
     if (this.layerVisibility.beams) {
       const hitBeam = findNearestBeam(worldPt, project, this.view, 22);
       if (hitBeam) {
+        this.store.clearSelections({ notify: false });
         this.store.selectedBeamId = hitBeam.beam.id;
-        this.store.selectedSegmentId = null;
-        this.store.selectedCheckLineId = null;
-        this.store.selectedCeilingZoneId = null;
-        this.store.selectedFurnitureId = null;
         if (this.cb && this.cb.onSelectBeam) {
           this.cb.onSelectBeam(hitBeam.beam);
         }
@@ -846,7 +877,24 @@ export class MeasureCanvas {
       }
     }
 
-    // 畫線模式中點既有節點：快速切換接續起點（方便分支畫隔間）
+    // 5. 檢查是否點到門窗開口：首次輕點先選取（可一鍵翻轉門開向），再點一次開詳細編輯視窗
+    const hitOpening = findNearestOpening(worldPt, project, this.view, 20);
+    if (hitOpening) {
+      const isAlreadySel =
+        this.store.selectedOpening &&
+        this.store.selectedOpening.segmentId === hitOpening.segment.id &&
+        this.store.selectedOpening.openingId === hitOpening.opening.id;
+      if (isAlreadySel) {
+        if (this.cb && this.cb.onEditOpening) {
+          this.cb.onEditOpening(hitOpening.segment.id, hitOpening.opening.id);
+        }
+      } else {
+        this.store.selectOpening(hitOpening.segment.id, hitOpening.opening.id);
+      }
+      return true;
+    }
+
+    // 6. 畫線模式中點既有節點：快速切換接續起點（方便分支畫隔間）
     if (this.mode === 'draw') {
       const hitNode = findNearestNode(worldPt, project, this.view, 22);
       if (hitNode) {
@@ -858,43 +906,40 @@ export class MeasureCanvas {
       }
     }
 
-    // 點到既有牆線：開啟修改尺寸彈窗（支援雙模式：自動整體平移 vs 僅移終點）
+    // 7. 點到既有牆線：首次輕點進入選取態（顯示兩側箭頭與左下偏心快捷列），再點一次開尺寸大鍵盤
     const hitSeg = findNearestSegment(worldPt, project, this.view, 22);
     if (hitSeg) {
-      this.store.selectedSegmentId = hitSeg.segment.id;
-      this.store.selectedCheckLineId = null;
-      this.store.selectedBeamId = null;
-      this.store.selectedCeilingZoneId = null;
-      this.store.selectedFurnitureId = null;
-      if (this.cb && this.cb.onSelectSegment) {
-        this.cb.onSelectSegment(hitSeg.segment);
+      const isAlreadySel = this.store.selectedSegmentId === hitSeg.segment.id;
+      if (isAlreadySel) {
+        if (this.cb && this.cb.onSelectSegment) {
+          this.cb.onSelectSegment(hitSeg.segment);
+        }
+      } else {
+        this.store.selectSegment(hitSeg.segment.id);
       }
       return true;
     }
 
-    // 檢查是否點到可見的簡易家具／固定櫃
+    // 8. 檢查是否點到可見的簡易家具／固定櫃：首次輕點選取（可拖移/旋轉/鏡射/複製），再點一次開編輯視窗
     const hitFurn = findNearestFurniture(worldPt, project, this.view, 18, (f) => this.isFurnitureVisible(f));
     if (hitFurn) {
-      this.store.selectedFurnitureId = hitFurn.furniture.id;
-      this.store.selectedSegmentId = null;
-      this.store.selectedCheckLineId = null;
-      this.store.selectedBeamId = null;
-      this.store.selectedCeilingZoneId = null;
-      if (this.cb && this.cb.onSelectFurniture) {
-        this.cb.onSelectFurniture(hitFurn.furniture);
+      const isAlreadySel = this.store.selectedFurnitureId === hitFurn.furniture.id;
+      if (isAlreadySel) {
+        if (this.cb && this.cb.onSelectFurniture) {
+          this.cb.onSelectFurniture(hitFurn.furniture);
+        }
+      } else {
+        this.store.selectFurniture(hitFurn.furniture.id);
       }
       return true;
     }
 
-    // 檢查是否點到局部天花／樓板高低差矩形區
+    // 9. 檢查是否點到局部天花／樓板高低差矩形區
     if (this.layerVisibility.ceilings) {
       const hitZone = findNearestCeilingZone(worldPt, project, this.view, 18);
       if (hitZone) {
+        this.store.clearSelections({ notify: false });
         this.store.selectedCeilingZoneId = hitZone.id;
-        this.store.selectedSegmentId = null;
-        this.store.selectedCheckLineId = null;
-        this.store.selectedBeamId = null;
-        this.store.selectedFurnitureId = null;
         if (this.cb && this.cb.onSelectCeilingZone) {
           this.cb.onSelectCeilingZone(hitZone);
         }
@@ -902,7 +947,7 @@ export class MeasureCanvas {
       }
     }
 
-    // 家具模式點空白處：直接開啟放置彈窗定位於該點
+    // 10. 家具模式點空白處：直接開啟放置彈窗定位於該點
     if (this.mode === 'furniture') {
       if (this.cb && this.cb.onPlaceFurnitureAt) {
         this.cb.onPlaceFurnitureAt(worldPt);
@@ -910,12 +955,8 @@ export class MeasureCanvas {
       return true;
     }
 
-    // 點空白處取消選取
-    this.store.selectedSegmentId = null;
-    this.store.selectedCheckLineId = null;
-    this.store.selectedBeamId = null;
-    this.store.selectedCeilingZoneId = null;
-    this.store.selectedFurnitureId = null;
+    // 11. 點空白處取消選取
+    this.store.clearSelections();
     return false;
   }
 
@@ -977,11 +1018,15 @@ export class MeasureCanvas {
 
     // 4c. 繪製門窗開口簡潔 2D 示意（單開門 / 拉門 / 窗戶）
     const openingGeoms = computeOpeningGeometries(project, nodeMap);
+    const selOpening = this.store.selectedOpening;
     for (const og of openingGeoms) {
-      this.drawOpeningSymbol(ctx, og);
+      const isOpSel = Boolean(
+        selOpening && selOpening.segmentId === og.segment.id && selOpening.openingId === og.opening.id
+      );
+      this.drawOpeningSymbol(ctx, og, isOpSel);
     }
 
-    // 4d. 若目前有選取牆線，於兩端顯示「起 / 終」徽章方便辨識門窗與分支起算端點
+    // 4d. 若目前有選取牆線，顯示「起 / 終」徽章與兩側「偏心方向可點擊箭頭手柄」
     if (this.store.selectedSegmentId) {
       const selSeg = project.segments.find((s) => s.id === this.store.selectedSegmentId);
       if (selSeg) {
@@ -989,6 +1034,10 @@ export class MeasureCanvas {
         if (ep) {
           this.drawEndpointBadge(ctx, worldToScreen(ep.p1, this.view), '起', '#38bdf8');
           this.drawEndpointBadge(ctx, worldToScreen(ep.p2, this.view), '終', '#fbbf24');
+          const handles = getWallSideHandlePositions(selSeg, nodeMap, this.view);
+          if (handles) {
+            this.drawWallSideHandles(ctx, selSeg, handles);
+          }
 
           // 正在輸入中段分支距離時，即時在牆線上顯示預覽分支圓點
           if (this.branchPreview && this.branchPreview.segmentId === selSeg.id) {
@@ -1265,8 +1314,9 @@ export class MeasureCanvas {
     ctx.restore();
   }
 
-  drawOpeningSymbol(ctx, og) {
-    const color = og.kind === 'door' ? '#fbbf24' : og.kind === 'sliding_door' ? '#2dd4bf' : '#34d399';
+  drawOpeningSymbol(ctx, og, isSelected = false) {
+    const baseColor = og.kind === 'door' ? '#fbbf24' : og.kind === 'sliding_door' ? '#2dd4bf' : '#34d399';
+    const color = isSelected ? '#38bdf8' : baseColor;
 
     ctx.save();
     // 繪製開口內淡色底遮罩，讓開口在牆線上更清晰
@@ -1277,7 +1327,7 @@ export class MeasureCanvas {
     ctx.lineTo(poly[2].x, poly[2].y);
     ctx.lineTo(poly[3].x, poly[3].y);
     ctx.closePath();
-    ctx.fillStyle = '#0d131a';
+    ctx.fillStyle = isSelected ? 'rgba(56, 189, 248, 0.22)' : '#0d131a';
     ctx.fill();
 
     // 繪製門框／門扇／窗玻璃線段
@@ -1288,7 +1338,7 @@ export class MeasureCanvas {
       ctx.moveTo(sa.x, sa.y);
       ctx.lineTo(sb.x, sb.y);
     }
-    ctx.lineWidth = 2;
+    ctx.lineWidth = isSelected ? 2.8 : 2;
     ctx.lineCap = 'round';
     ctx.strokeStyle = color;
     ctx.stroke();
@@ -1301,8 +1351,8 @@ export class MeasureCanvas {
         ctx.beginPath();
         ctx.setLineDash([4, 4]);
         ctx.arc(c.x, c.y, rPx, -degToRad(og.arc.startDeg), -degToRad(og.arc.endDeg), true);
-        ctx.lineWidth = 1.4;
-        ctx.strokeStyle = 'rgba(251, 191, 36, 0.72)';
+        ctx.lineWidth = isSelected ? 2 : 1.4;
+        ctx.strokeStyle = isSelected ? 'rgba(56, 189, 248, 0.92)' : 'rgba(251, 191, 36, 0.72)';
         ctx.stroke();
         ctx.setLineDash([]);
       }
@@ -1337,6 +1387,56 @@ export class MeasureCanvas {
     ctx.textBaseline = 'middle';
     ctx.fillText(text, sp.x, sp.y - 17.5);
     ctx.restore();
+  }
+
+  // 在選中牆線兩側繪製可點擊的偏心方向箭頭手柄（免去記憶左右，直接點要長出牆厚的那側）
+  drawWallSideHandles(ctx, seg, handles) {
+    const sMid = worldToScreen(handles.mid, this.view);
+    const sLeft = worldToScreen(handles.leftPos, this.view);
+    const sRight = worldToScreen(handles.rightPos, this.view);
+    const activeSide = seg.wall && seg.wall.thicknessCm > 0 ? (seg.wall.offsetSide || 'right') : null;
+
+    const drawSideBtn = (pt, sideKey) => {
+      const isAct = activeSide === sideKey;
+      const dx = pt.x - sMid.x;
+      const dy = pt.y - sMid.y;
+      const ang = Math.atan2(dy, dx);
+
+      ctx.save();
+      // 連結細導線
+      ctx.beginPath();
+      ctx.setLineDash([3, 3]);
+      ctx.moveTo(sMid.x, sMid.y);
+      ctx.lineTo(pt.x, pt.y);
+      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = isAct ? 'rgba(56, 189, 248, 0.8)' : 'rgba(148, 163, 184, 0.45)';
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // 圓形點擊按鈕（指向牆厚長出方向）
+      ctx.translate(pt.x, pt.y);
+      ctx.beginPath();
+      ctx.arc(0, 0, isAct ? 14 : 12.5, 0, Math.PI * 2);
+      ctx.fillStyle = isAct ? 'rgba(2, 132, 199, 0.92)' : 'rgba(15, 22, 31, 0.92)';
+      ctx.fill();
+      ctx.lineWidth = isAct ? 2 : 1.3;
+      ctx.strokeStyle = isAct ? '#e0f2fe' : '#94a3b8';
+      ctx.stroke();
+
+      // 實心方向三角箭頭
+      ctx.rotate(ang);
+      ctx.beginPath();
+      ctx.moveTo(5, 0);
+      ctx.lineTo(-3.5, -4.5);
+      ctx.lineTo(-3.5, 4.5);
+      ctx.closePath();
+      ctx.fillStyle = isAct ? '#ffffff' : '#cbd5e1';
+      ctx.fill();
+      ctx.restore();
+    };
+
+    drawSideBtn(sLeft, 'left');
+    drawSideBtn(sRight, 'right');
   }
 
   drawWallThicknessBody(ctx, wg, isSelected) {

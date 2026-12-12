@@ -340,6 +340,63 @@ input {
   font-size: 12.5px;
 }
 
+.selection-quick-bar {
+  max-width: calc(100vw - 106px);
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: rgba(15, 22, 31, 0.94);
+  border: 1px solid rgba(56, 189, 248, 0.52);
+  border-radius: 999px;
+  padding: 3px;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.48);
+}
+
+.selection-quick-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.quick-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.quick-chip-btn {
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(27, 39, 53, 0.92);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.quick-chip-btn:active {
+  transform: scale(0.95);
+}
+
+.quick-chip-btn.active {
+  border-color: var(--accent);
+  background: rgba(2, 132, 199, 0.34);
+  color: #e0f2fe;
+}
+
+.quick-chip-btn.accent {
+  border-color: rgba(56, 189, 248, 0.6);
+  background: rgba(2, 132, 199, 0.22);
+  color: #7dd3fc;
+}
+
+.quick-chip-btn.muted {
+  padding: 0 8px;
+  color: var(--text-muted);
+}
+
 #paramSummaryText {
   overflow: hidden;
   text-overflow: ellipsis;
