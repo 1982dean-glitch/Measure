@@ -16,45 +16,35 @@
 </head>
 <body>
   <div id="app" class="app-shell">
-    <!-- 頂部狀態與快速工具列 -->
-    <header class="top-bar">
-      <button id="btnProjects" class="pill-btn project-pill" type="button" title="案場與專案管理">
-        <span class="dot-online"></span>
-        <span id="projectTitle" class="project-title">未命名空間</span>
-        <span class="chevron">▾</span>
-      </button>
-
-      <div class="top-actions">
-        <button id="btnUndo" class="icon-btn" type="button" title="復原" aria-label="復原">↶</button>
-        <button id="btnRedo" class="icon-btn" type="button" title="重做" aria-label="重做">↷</button>
-        <button id="btnFit" class="icon-btn" type="button" title="縮放至全圖" aria-label="縮放至全圖">⊡</button>
-        <button id="btnExportDxf" class="pill-btn accent-btn" type="button" title="匯出 AutoCAD DXF">DXF</button>
-      </div>
-    </header>
-
-    <!-- 主繪圖畫布 -->
+    <!-- 全螢幕主繪圖畫布（上方淨空＋底部大拇指單手區） -->
     <main class="canvas-stage">
       <canvas id="measureCanvas"></canvas>
 
-      <!-- 左上角輕量狀態提示 -->
-      <!-- 左上角狀態提示與快速設定 -->
-      <div class="hud-top-left">
-        <div id="modeBadge" class="hud-chip">繪線模式 · 預設 45° · 單位 cm (0.0)</div>
-        <div class="hud-quick-row">
-          <button id="btnAngleSnap" class="hud-btn" type="button" title="切換轉折角度吸附">角度 45°</button>
-          <button id="btnWallDefault" class="hud-btn active" type="button" title="設定全域預設牆厚與偏移方向">牆厚 12cm</button>
-          <button id="btnCeilingBase" class="hud-btn" type="button" title="設定樓板淨高 SH / 天花淨高 CH 與局部落差">高程 未設</button>
-          <button id="btnDisconnect" class="hud-btn hidden" type="button" title="斷開與上一段的連續起點">斷開起點</button>
+      <!-- 左上極簡空間與檔案入口（展開後顯示切換空間 / Fit / 平移鎖定 / DXF 匯出） -->
+      <div class="hud-top-left-min">
+        <button id="btnTopMenu" class="glass-pill project-pill" type="button" title="空間與檔案操作">
+          <span class="dot-online"></span>
+          <span id="projectTitle" class="project-title">未命名空間</span>
+          <span class="chevron">⋯</span>
+        </button>
+        <div class="scale-hud" aria-hidden="true">
+          <div id="scaleLabel" class="scale-label">100.0 cm</div>
+          <div id="scaleBar" class="scale-bar" style="width: 80px;"></div>
         </div>
-        <div class="hud-quick-stack">
-          <button id="btnLayersModal" class="hud-btn active" type="button" title="開關圖層顯示（檢核線、外露梁、天花、家具、錄音圖釘）">圖層：全顯示</button>
+        <div id="topMenuPanel" class="popover-panel top-menu-panel hidden">
+          <button id="btnProjects" class="popover-menu-btn" type="button">📁 切換／管理空間</button>
+          <button id="btnFit" class="popover-menu-btn" type="button">⊡ 適應全圖比例</button>
+          <button id="modePan" class="popover-menu-btn" type="button">✥ 純平移檢視模式</button>
+          <button id="btnExportDxf" class="popover-menu-btn accent-menu-btn" type="button">⬇ 匯出 AutoCAD (.dxf)</button>
         </div>
-        <div id="toastBanner" class="toast-banner hidden"></div>
       </div>
+
+      <!-- 中上輕量暫時提示（不常駐佔位） -->
+      <div id="toastBanner" class="toast-banner toast-floating hidden"></div>
 
       <!-- 右上角現場錄音捷徑 -->
       <div class="hud-top-right">
-        <button id="btnRecordVoice" class="hud-btn voice-rec-btn" type="button" title="一鍵開始或停止離線現場錄音">🎙️ 錄音</button>
+        <button id="btnRecordVoice" class="hud-btn voice-rec-btn glass-pill-btn" type="button" title="一鍵開始或停止離線現場錄音">🎙️ 錄音</button>
         <button id="btnCancelRecord" class="hud-btn danger-hud hidden" type="button" title="取消本次錄音">✕ 取消</button>
         <button id="btnOpenVoiceList" class="hud-btn hidden" type="button" title="開啟現場錄音記事清單">記事 0</button>
       </div>
@@ -65,25 +55,62 @@
         <button id="btnSubBeam" class="submode-pill" type="button">外露梁</button>
       </div>
 
-      <!-- 左下角動態比例尺 -->
-      <div class="scale-hud" aria-hidden="true">
-        <div id="scaleLabel" class="scale-label">100.0 cm</div>
-        <div id="scaleBar" class="scale-bar" style="width: 80px;"></div>
+      <!-- 底部「參數 & 6 圖層」收合展開面板（大拇指點左下角即可彈出） -->
+      <div id="paramDrawerPanel" class="popover-panel param-drawer-panel hidden">
+        <div class="drawer-head">
+          <span class="drawer-title">繪圖參數設定</span>
+          <button id="btnCloseParamDrawer" class="text-btn" type="button">收合 ▾</button>
+        </div>
+        <div class="param-grid">
+          <button id="btnAngleSnap" class="hud-btn" type="button" title="切換轉折角度吸附">角度 45°</button>
+          <button id="btnWallDefault" class="hud-btn active" type="button" title="設定全域預設牆厚與偏移方向">牆厚 12cm</button>
+          <button id="btnCeilingBase" class="hud-btn" type="button" title="設定樓板淨高 SH / 天花淨高 CH 與局部落差">高程 未設</button>
+          <button id="btnDisconnect" class="hud-btn hidden" type="button" title="斷開與上一段的連續起點">斷開起點</button>
+        </div>
+        <div class="drawer-divider">
+          <span id="layerDrawerCount" class="drawer-title">圖層開關 (6/6)</span>
+          <div class="drawer-layer-actions">
+            <button id="btnLayerWallsOnly" class="mini-btn" type="button">純牆面</button>
+            <button id="btnLayerShowAll" class="mini-btn accent" type="button">全開</button>
+          </div>
+        </div>
+        <div id="layerToggleList" class="layer-toggle-grid">
+          <button class="layer-toggle-chip active" type="button" data-layer="checks">
+            <span>📐 檢核線</span><span class="layer-chip-mark">✓</span>
+          </button>
+          <button class="layer-toggle-chip active" type="button" data-layer="beams">
+            <span>📏 外露梁</span><span class="layer-chip-mark">✓</span>
+          </button>
+          <button class="layer-toggle-chip active" type="button" data-layer="ceilings">
+            <span>⬜ 天花落差</span><span class="layer-chip-mark">✓</span>
+          </button>
+          <button class="layer-toggle-chip active" type="button" data-layer="movableFurniture">
+            <span>🛋️ 活動家具</span><span class="layer-chip-mark">✓</span>
+          </button>
+          <button class="layer-toggle-chip active" type="button" data-layer="fixedFurniture">
+            <span>🗄️ 固定櫃</span><span class="layer-chip-mark">✓</span>
+          </button>
+          <button class="layer-toggle-chip active" type="button" data-layer="voicePins">
+            <span>🎙️ 錄音圖釘</span><span class="layer-chip-mark">✓</span>
+          </button>
+        </div>
       </div>
 
-      <!-- 右下角縮放微調（單手輔助） -->
-      <div class="zoom-stack">
-        <button id="btnZoomIn" class="zoom-btn" type="button" aria-label="放大">＋</button>
-        <button id="btnZoomOut" class="zoom-btn" type="button" aria-label="縮小">－</button>
+      <!-- 下方大拇指熱區控制列：左下「參數·圖層」＋ 右下「復原/重做」 -->
+      <div class="hud-bottom-hub">
+        <button id="btnParamDrawer" class="glass-pill param-drawer-btn" type="button" title="展開繪圖參數與圖層開關">
+          <span id="paramSummaryText">🎛 45° · 12cm · 圖層</span>
+          <span id="paramDrawerArrow" class="chevron">▴</span>
+        </button>
+        <div class="undo-redo-pills">
+          <button id="btnUndo" class="glass-circle-btn" type="button" title="復原" aria-label="復原">↶</button>
+          <button id="btnRedo" class="glass-circle-btn" type="button" title="重做" aria-label="重做">↷</button>
+        </div>
       </div>
     </main>
 
-    <!-- 底部主要操作列（大拇指好按區域） -->
-    <nav class="bottom-bar">
-      <button id="modePan" class="nav-btn" type="button">
-        <span class="nav-icon">✥</span>
-        <span class="nav-label">平移</span>
-      </button>
+    <!-- 底部極簡 4 顆浮動主操作列（空白處已支援單指平移，無需獨立平移鍵） -->
+    <nav class="bottom-bar four-col">
       <button id="modeDraw" class="nav-btn active" type="button">
         <span class="nav-icon">╱</span>
         <span class="nav-label">畫牆線</span>
@@ -95,12 +122,12 @@
       </button>
       <button id="modeBeam" class="nav-btn" type="button">
         <span class="nav-icon">⊞</span>
-        <span class="nav-label">家具/梁</span>
+        <span class="nav-label">物件</span>
         <span id="beamCountBadge" class="badge beam-badge hidden">0</span>
       </button>
       <button id="btnCheckList" class="nav-btn" type="button">
         <span class="nav-icon">☰</span>
-        <span class="nav-label">檢核表</span>
+        <span class="nav-label">清單</span>
       </button>
     </nav>
   </div>
@@ -699,51 +726,6 @@
 
       <div class="sheet-footer">
         <button id="btnAddCheckFromList" class="primary-full-btn" type="button">＋ 新增十字 / 對角檢核線</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- 圖層顯示控制彈窗 -->
-  <div id="layerModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
-    <div class="sheet-card">
-      <div class="sheet-header">
-        <div>
-          <h2 class="sheet-title">圖層顯示控制</h2>
-          <p class="sheet-subtitle">僅控制畫面顯示與防誤觸，不刪除資料；DXF 一律全部匯出</p>
-        </div>
-        <button id="btnCloseLayerModal" class="text-btn" type="button">關閉</button>
-      </div>
-
-      <div class="two-col-inputs">
-        <button id="btnLayerWallsOnly" class="secondary-full-btn" type="button">純看牆面（全關）</button>
-        <button id="btnLayerShowAll" class="secondary-full-btn accent-outline-btn" type="button">全部顯示</button>
-      </div>
-
-      <div id="layerToggleList" class="layer-toggle-list">
-        <button class="layer-toggle-row active" type="button" data-layer="checks">
-          <span>📐 十字／對角檢核線 (A-CHECK)</span>
-          <span class="layer-switch-pill">顯示</span>
-        </button>
-        <button class="layer-toggle-row active" type="button" data-layer="beams">
-          <span>📏 外露梁 (S-BEAM)</span>
-          <span class="layer-switch-pill">顯示</span>
-        </button>
-        <button class="layer-toggle-row active" type="button" data-layer="ceilings">
-          <span>⬜ 天花／地坪落差 (A-CLNG)</span>
-          <span class="layer-switch-pill">顯示</span>
-        </button>
-        <button class="layer-toggle-row active" type="button" data-layer="movableFurniture">
-          <span>🛋️ 活動家具 (A-FURN)</span>
-          <span class="layer-switch-pill">顯示</span>
-        </button>
-        <button class="layer-toggle-row active" type="button" data-layer="fixedFurniture">
-          <span>🗄️ 固定櫃體 (A-CABN)</span>
-          <span class="layer-switch-pill">顯示</span>
-        </button>
-        <button class="layer-toggle-row active" type="button" data-layer="voicePins">
-          <span>🎙️ 錄音圖釘標記</span>
-          <span class="layer-switch-pill">顯示</span>
-        </button>
       </div>
     </div>
   </div>

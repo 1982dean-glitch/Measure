@@ -84,21 +84,25 @@ class MeasureApp {
   bindDom() {
     this.el = {
       canvas: document.getElementById('measureCanvas'),
+      btnTopMenu: document.getElementById('btnTopMenu'),
       projectTitle: document.getElementById('projectTitle'),
+      topMenuPanel: document.getElementById('topMenuPanel'),
       btnProjects: document.getElementById('btnProjects'),
       btnUndo: document.getElementById('btnUndo'),
       btnRedo: document.getElementById('btnRedo'),
       btnFit: document.getElementById('btnFit'),
       btnExportDxf: document.getElementById('btnExportDxf'),
-      modeBadge: document.getElementById('modeBadge'),
       toastBanner: document.getElementById('toastBanner'),
+      btnParamDrawer: document.getElementById('btnParamDrawer'),
+      paramSummaryText: document.getElementById('paramSummaryText'),
+      paramDrawerArrow: document.getElementById('paramDrawerArrow'),
+      paramDrawerPanel: document.getElementById('paramDrawerPanel'),
+      btnCloseParamDrawer: document.getElementById('btnCloseParamDrawer'),
       btnAngleSnap: document.getElementById('btnAngleSnap'),
       btnWallDefault: document.getElementById('btnWallDefault'),
       btnCeilingBase: document.getElementById('btnCeilingBase'),
       btnDisconnect: document.getElementById('btnDisconnect'),
-      btnLayersModal: document.getElementById('btnLayersModal'),
-      layerModal: document.getElementById('layerModal'),
-      btnCloseLayerModal: document.getElementById('btnCloseLayerModal'),
+      layerDrawerCount: document.getElementById('layerDrawerCount'),
       btnLayerWallsOnly: document.getElementById('btnLayerWallsOnly'),
       btnLayerShowAll: document.getElementById('btnLayerShowAll'),
       layerToggleList: document.getElementById('layerToggleList'),
@@ -110,8 +114,6 @@ class MeasureApp {
       btnSubBeam: document.getElementById('btnSubBeam'),
       scaleLabel: document.getElementById('scaleLabel'),
       scaleBar: document.getElementById('scaleBar'),
-      btnZoomIn: document.getElementById('btnZoomIn'),
-      btnZoomOut: document.getElementById('btnZoomOut'),
       modeDraw: document.getElementById('modeDraw'),
       modeCheck: document.getElementById('modeCheck'),
       modeBeam: document.getElementById('modeBeam'),
@@ -381,9 +383,14 @@ class MeasureApp {
     window.addEventListener('popstate', (e) => {
       const depth = e.state && typeof e.state.depth === 'number' ? e.state.depth : 0;
 
-      // 1. 若有開啟的彈窗或抽屜，系統返回優先關閉它
-      if (!this.el.layerModal.classList.contains('hidden')) {
-        this.el.layerModal.classList.add('hidden');
+      // 1. 若有開啟的彈窗或收合面板，系統返回優先關閉它
+      if (!this.el.paramDrawerPanel.classList.contains('hidden')) {
+        this.closeFloatingPanels();
+        if (depth === 0) this.pushBackGuard();
+        return;
+      }
+      if (!this.el.topMenuPanel.classList.contains('hidden')) {
+        this.closeFloatingPanels();
         if (depth === 0) this.pushBackGuard();
         return;
       }
@@ -445,17 +452,50 @@ class MeasureApp {
   }
 
   bindUiEvents() {
-    // 頂部工具列
+    // 方案 B 收合面板控制（左上空間選單、下方參數與圖層抽屜）
+    this.el.btnTopMenu.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = this.el.topMenuPanel.classList.contains('hidden');
+      this.closeFloatingPanels();
+      if (willOpen) {
+        this.el.topMenuPanel.classList.remove('hidden');
+        this.el.btnTopMenu.classList.add('active');
+        if (this.pushBackGuard) this.pushBackGuard();
+      }
+    });
+
+    this.el.btnParamDrawer.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = this.el.paramDrawerPanel.classList.contains('hidden');
+      this.closeFloatingPanels();
+      if (willOpen) {
+        this.renderLayerModalUi();
+        this.el.paramDrawerPanel.classList.remove('hidden');
+        this.syncUi();
+        if (this.pushBackGuard) this.pushBackGuard();
+      }
+    });
+
+    this.el.btnCloseParamDrawer.addEventListener('click', () => this.closeFloatingPanels());
+    this.el.canvas.addEventListener('pointerdown', () => this.closeFloatingPanels(), { passive: true });
+
+    // 復原與重做、全圖縮放、DXF 匯出
     this.el.btnUndo.addEventListener('click', () => {
       if (this.store.undo()) this.showToast('已復原');
     });
     this.el.btnRedo.addEventListener('click', () => {
       if (this.store.redo()) this.showToast('已重做');
     });
-    this.el.btnFit.addEventListener('click', () => this.canvasCtrl.fitToContent());
-    this.el.btnExportDxf.addEventListener('click', () => this.exportDxf());
+    this.el.btnFit.addEventListener('click', () => {
+      this.closeFloatingPanels();
+      this.canvasCtrl.fitToContent();
+    });
+    this.el.btnExportDxf.addEventListener('click', () => {
+      this.closeFloatingPanels();
+      this.exportDxf();
+    });
 
-    // HUD 按鈕
+    // 繪圖參數按鈕（位於下方展開抽屜內）
     this.el.btnAngleSnap.addEventListener('click', () => {
       const cur = this.store.project.settings.angleSnapDeg;
       const idx = ANGLE_CYCLE.indexOf(cur);
@@ -464,8 +504,14 @@ class MeasureApp {
       this.showToast(next > 0 ? `轉折角度吸附：每 ${next}°` : '轉折角度：自由角度');
     });
 
-    this.el.btnWallDefault.addEventListener('click', () => this.openWallDefaultModal());
-    this.el.btnCeilingBase.addEventListener('click', () => this.openCeilingBaseModal());
+    this.el.btnWallDefault.addEventListener('click', () => {
+      this.closeFloatingPanels();
+      this.openWallDefaultModal();
+    });
+    this.el.btnCeilingBase.addEventListener('click', () => {
+      this.closeFloatingPanels();
+      this.openCeilingBaseModal();
+    });
 
     // 空間高程 (SH / CH) 與局部落差區彈窗事件
     this.el.btnCloseCeilingBase.addEventListener('click', () => this.el.ceilingBaseModal.classList.add('hidden'));
@@ -818,14 +864,10 @@ class MeasureApp {
 
     this.el.btnDisconnect.addEventListener('click', () => {
       this.store.setActiveNode(null);
+      this.closeFloatingPanels();
       this.showToast('已清除接續亮圈；按住任一牆角或長按空白 0.3 秒可起筆');
     });
 
-    this.el.btnLayersModal.addEventListener('click', () => this.openLayerModal());
-    this.el.btnCloseLayerModal.addEventListener('click', () => this.el.layerModal.classList.add('hidden'));
-    this.el.layerModal.addEventListener('click', (e) => {
-      if (e.target === this.el.layerModal) this.el.layerModal.classList.add('hidden');
-    });
     this.el.btnLayerWallsOnly.addEventListener('click', () => {
       this.setAllLayersVisible(false);
       this.showToast('已切換為「純看牆面」（資料完整保留，DXF 仍全部匯出）');
@@ -834,24 +876,37 @@ class MeasureApp {
       this.setAllLayersVisible(true);
       this.showToast('已開啟全部圖層顯示');
     });
-    this.el.layerToggleList.querySelectorAll('.layer-toggle-row').forEach((row) => {
-      row.addEventListener('click', () => {
-        const key = row.dataset.layer;
+    this.el.layerToggleList.querySelectorAll('.layer-toggle-chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        const key = chip.dataset.layer;
         if (!key || !(key in this.layerVisibility)) return;
         this.updateLayerVisibility({ [key]: !this.layerVisibility[key] });
       });
     });
 
-    // 縮放鈕
-    this.el.btnZoomIn.addEventListener('click', () => this.canvasCtrl.zoomBy(1.35));
-    this.el.btnZoomOut.addEventListener('click', () => this.canvasCtrl.zoomBy(1 / 1.35));
-
-    // 底部模式切換與物件子模式切換
-    this.el.modeDraw.addEventListener('click', () => this.setMode('draw'));
-    this.el.modeCheck.addEventListener('click', () => this.setMode('check'));
-    this.el.modeBeam.addEventListener('click', () => this.setMode(this.objectSubMode || 'furniture'));
-    this.el.modePan.addEventListener('click', () => this.setMode('pan'));
-    this.el.btnCheckList.addEventListener('click', () => this.openCheckListModal());
+    // 底部 4 顆主操作列與模式切換
+    this.el.modeDraw.addEventListener('click', () => {
+      this.closeFloatingPanels();
+      this.setMode('draw');
+    });
+    this.el.modeCheck.addEventListener('click', () => {
+      this.closeFloatingPanels();
+      this.setMode('check');
+    });
+    this.el.modeBeam.addEventListener('click', () => {
+      this.closeFloatingPanels();
+      this.setMode(this.objectSubMode || 'furniture');
+    });
+    this.el.modePan.addEventListener('click', () => {
+      this.closeFloatingPanels();
+      const nextMode = this.mode === 'pan' ? 'draw' : 'pan';
+      this.setMode(nextMode);
+      this.showToast(nextMode === 'pan' ? '已鎖定「純平移檢視」模式（不會誤畫線）' : '已切回「畫牆線」模式');
+    });
+    this.el.btnCheckList.addEventListener('click', () => {
+      this.closeFloatingPanels();
+      this.openCheckListModal();
+    });
 
     this.el.btnSubFurniture.addEventListener('click', () => {
       this.objectSubMode = 'furniture';
@@ -965,7 +1020,10 @@ class MeasureApp {
     });
 
     // 專案管理抽屜
-    this.el.btnProjects.addEventListener('click', () => this.openProjectModal());
+    this.el.btnProjects.addEventListener('click', () => {
+      this.closeFloatingPanels();
+      this.openProjectModal();
+    });
     this.el.btnCloseProjectModal.addEventListener('click', () => this.el.projectModal.classList.add('hidden'));
     this.el.projectModal.addEventListener('click', (e) => {
       if (e.target === this.el.projectModal) this.el.projectModal.classList.add('hidden');
@@ -1098,20 +1156,29 @@ class MeasureApp {
     });
   }
 
+  closeFloatingPanels() {
+    if (this.el.topMenuPanel) this.el.topMenuPanel.classList.add('hidden');
+    if (this.el.btnTopMenu) this.el.btnTopMenu.classList.remove('active');
+    if (this.el.paramDrawerPanel) this.el.paramDrawerPanel.classList.add('hidden');
+    if (this.el.btnParamDrawer) this.el.btnParamDrawer.classList.remove('active');
+    if (this.el.paramDrawerArrow) this.el.paramDrawerArrow.textContent = '▴';
+  }
+
   openLayerModal() {
     this.renderLayerModalUi();
-    this.el.layerModal.classList.remove('hidden');
+    this.el.paramDrawerPanel.classList.remove('hidden');
+    this.syncUi();
     if (this.pushBackGuard) this.pushBackGuard();
   }
 
   renderLayerModalUi() {
     if (!this.el.layerToggleList) return;
-    this.el.layerToggleList.querySelectorAll('.layer-toggle-row').forEach((row) => {
-      const key = row.dataset.layer;
+    this.el.layerToggleList.querySelectorAll('.layer-toggle-chip').forEach((chip) => {
+      const key = chip.dataset.layer;
       const isOn = Boolean(this.layerVisibility[key]);
-      row.classList.toggle('active', isOn);
-      const pill = row.querySelector('.layer-switch-pill');
-      if (pill) pill.textContent = isOn ? '顯示' : '隱藏';
+      chip.classList.toggle('active', isOn);
+      const mark = chip.querySelector('.layer-chip-mark');
+      if (mark) mark.textContent = isOn ? '✓' : '○';
     });
   }
 
@@ -1127,10 +1194,10 @@ class MeasureApp {
     this.el.btnAngleSnap.classList.toggle('active', angle > 0);
 
     const dw = p.settings.defaultWall || { thicknessCm: 12.0, offsetSide: 'right' };
-    const thickLabel = dw.thicknessCm > 0
-      ? `牆厚 ${Number.isInteger(dw.thicknessCm) ? dw.thicknessCm : formatCm(dw.thicknessCm)}cm`
-      : '牆厚 單線';
-    this.el.btnWallDefault.textContent = thickLabel;
+    const thickShort = dw.thicknessCm > 0
+      ? `${Number.isInteger(dw.thicknessCm) ? dw.thicknessCm : formatCm(dw.thicknessCm)}cm`
+      : '單線';
+    this.el.btnWallDefault.textContent = `牆厚 ${thickShort}`;
     this.el.btnWallDefault.classList.toggle('active', dw.thicknessCm > 0);
 
     const hasActiveNode = Boolean(this.store.activeNodeId) && this.mode === 'draw';
@@ -1139,12 +1206,23 @@ class MeasureApp {
     const layerKeys = Object.keys(DEFAULT_LAYERS);
     const activeLayerCount = layerKeys.filter((k) => this.layerVisibility[k]).length;
     const allLayersOn = activeLayerCount === layerKeys.length;
-    this.el.btnLayersModal.textContent = allLayersOn
-      ? '圖層：全顯示'
+    const layerTag = allLayersOn
+      ? '圖層'
       : activeLayerCount === 0
-        ? '圖層：純牆面'
-        : `圖層：${activeLayerCount}/${layerKeys.length}`;
-    this.el.btnLayersModal.classList.toggle('active', !allLayersOn);
+        ? '純牆面'
+        : `圖層 ${activeLayerCount}/${layerKeys.length}`;
+    if (this.el.layerDrawerCount) {
+      this.el.layerDrawerCount.textContent = `圖層開關 (${activeLayerCount}/${layerKeys.length})`;
+    }
+
+    const angShort = angle > 0 ? `${angle}°` : '自由';
+    const panTag = this.mode === 'pan' ? ' · 平移鎖定' : '';
+    this.el.paramSummaryText.textContent = `🎛 ${angShort} · ${thickShort} · ${layerTag}${panTag}`;
+    const isParamOpen = !this.el.paramDrawerPanel.classList.contains('hidden');
+    this.el.btnParamDrawer.classList.toggle('active', isParamOpen || !allLayersOn || this.mode === 'pan');
+    this.el.paramDrawerArrow.textContent = isParamOpen ? '▾' : '▴';
+
+    this.renderLayerModalUi();
 
     const checkCount = (p.checkLines || []).length;
     this.el.checkCountBadge.textContent = String(checkCount);
@@ -1182,6 +1260,7 @@ class MeasureApp {
     this.el.modeCheck.classList.toggle('active', this.mode === 'check');
     this.el.modeBeam.classList.toggle('active', this.mode === 'beam' || this.mode === 'furniture');
     this.el.modePan.classList.toggle('active', this.mode === 'pan');
+    this.el.modePan.textContent = this.mode === 'pan' ? '✓ 取消純平移鎖定' : '✥ 純平移檢視模式';
 
     const isObjMode = this.mode === 'beam' || this.mode === 'furniture';
     this.el.objectSubBar.classList.toggle('hidden', !isObjMode);
@@ -1189,26 +1268,6 @@ class MeasureApp {
     this.el.btnSubBeam.classList.toggle('active', this.mode === 'beam');
     this.el.btnSubFurniture.textContent = furniture.length > 0 ? `家具配置 (${furniture.length})` : '家具配置';
     this.el.btnSubBeam.textContent = beams.length > 0 ? `外露梁 (${beams.length})` : '外露梁';
-
-    if (this.mode === 'draw') {
-      const angHint = angle > 0 ? `${angle}°吸附` : '自由角';
-      const drawHint = this.store.activeNodeId
-        ? '按牆角拖曳畫牆｜滑動空白平移｜長按空白另起新線'
-        : '長按空白 0.3s 起筆畫牆｜滑動空白平移';
-      this.el.modeBadge.textContent = `畫牆線 · ${drawHint} · ${angHint}`;
-    } else if (this.mode === 'check') {
-      this.el.modeBadge.textContent = '十字/對角檢核 · 拖曳兩端點或對牆輸入實測值';
-    } else if (this.mode === 'furniture') {
-      this.el.modeBadge.textContent = '家具配置 · 點空白放家具 / 拖曳既有機具可移動位置';
-    } else if (this.mode === 'beam') {
-      this.el.modeBadge.textContent = '外露梁 · 拖曳梁線走向，輸入「地板→梁底」淨高';
-    } else if (this.mode === 'ceiling_zone') {
-      this.el.modeBadge.textContent = '局部天花落差 · 對角拖曳拉出矩形框並填入高度';
-    } else if (this.mode === 'voice_pin') {
-      this.el.modeBadge.textContent = '錄音圖釘 · 請在畫布點一下欲標記錄音的位置';
-    } else {
-      this.el.modeBadge.textContent = '平移檢視 · 拖曳移動畫布 · 點物件可修改';
-    }
 
     this.canvasCtrl.render();
   }
