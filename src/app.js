@@ -400,6 +400,10 @@ class MeasureApp {
       onFinishDrawCeilingZone: (rect) => {
         this.openKeypadForNewCeilingZone(rect);
       },
+      onFinishDrawRefLine: ({ p1, p2 }) => {
+        const created = this.store.addRefLine({ p1, p2 });
+        if (created) this.showToast('已建立輔助參考線 (REF)');
+      },
       onSelectCeilingZone: (zone) => {
         this.openKeypadForEditCeilingZone(zone);
       },
