@@ -1621,13 +1621,27 @@ export class MeasureCanvas {
 
     if (screenLen >= 44 || isSelected) {
       const diffStr = formatSignedCm(ev.diff);
-      const text = `${cl.label} ${formatCm(cl.measuredLength)} (Δ${diffStr})`;
-      this.drawAlignedPillLabel(ctx, s1, s2, text, {
-        offsetPx: -15,
-        bg: 'rgba(13, 19, 26, 0.9)',
-        border: strokeColor,
-        fg: strokeColor
-      });
+      const fullText = `${cl.label} ${formatCm(cl.measuredLength)} (Δ${diffStr})`;
+      const shortText = `${cl.label} (Δ${diffStr})`;
+      ctx.font = '600 12px -apple-system, BlinkMacSystemFont, "Noto Sans TC", sans-serif';
+      const fullW = ctx.measureText(fullText).width + 14;
+      const shortW = ctx.measureText(shortText).width + 14;
+
+      let displayText = null;
+      if (isSelected || fullW <= screenLen - 16) {
+        displayText = fullText;
+      } else if (shortW <= screenLen - 12 && screenLen >= 48) {
+        displayText = shortText;
+      }
+
+      if (displayText) {
+        this.drawAlignedPillLabel(ctx, s1, s2, displayText, {
+          offsetPx: -15,
+          bg: 'rgba(13, 19, 26, 0.9)',
+          border: strokeColor,
+          fg: strokeColor
+        });
+      }
     }
     ctx.restore();
   }
@@ -2350,9 +2364,12 @@ export class MeasureCanvas {
     const durTag = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
     const shortTitle = vn.title.length > 10 ? `${vn.title.slice(0, 10)}…` : vn.title;
 
+    const scale = this.view.scale;
+    const pinR = isSelected ? 15 : scale < 0.4 ? 10 : 13;
+
     ctx.save();
     ctx.beginPath();
-    ctx.arc(sp.x, sp.y, isSelected ? 15 : 13, 0, Math.PI * 2);
+    ctx.arc(sp.x, sp.y, pinR, 0, Math.PI * 2);
     ctx.fillStyle = isSelected ? 'rgba(56, 189, 248, 0.94)' : 'rgba(244, 63, 94, 0.92)';
     ctx.fill();
     ctx.lineWidth = 2;
@@ -2360,25 +2377,33 @@ export class MeasureCanvas {
     ctx.stroke();
 
     ctx.fillStyle = '#ffffff';
-    ctx.font = '700 12px -apple-system, BlinkMacSystemFont, "Noto Sans TC", sans-serif';
+    ctx.font = `700 ${scale < 0.4 && !isSelected ? 10 : 12}px -apple-system, BlinkMacSystemFont, "Noto Sans TC", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('🎙', sp.x, sp.y + 0.5);
 
-    // 標示小標籤於圖釘下方
-    const pillText = `#${pinIndex} ${shortTitle} (${durTag})`;
-    ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "Noto Sans TC", sans-serif';
-    const pw = ctx.measureText(pillText).width + 10;
-    const ph = 17;
-    ctx.fillStyle = 'rgba(13, 19, 26, 0.9)';
-    ctx.strokeStyle = isSelected ? '#38bdf8' : 'rgba(244, 63, 94, 0.75)';
-    ctx.lineWidth = 1;
-    this.roundRect(ctx, sp.x - pw / 2, sp.y + 16, pw, ph, 5);
-    ctx.fill();
-    ctx.stroke();
+    // LOD 標籤：放大顯示完整標題；中等縮小僅顯示「#編號 (時長)」；大幅縮小僅留圖釘
+    let pillText = null;
+    if (isSelected || scale >= 0.75) {
+      pillText = `#${pinIndex} ${shortTitle} (${durTag})`;
+    } else if (scale >= 0.4) {
+      pillText = `#${pinIndex} (${durTag})`;
+    }
 
-    ctx.fillStyle = '#ffe4e6';
-    ctx.fillText(pillText, sp.x, sp.y + 24.5);
+    if (pillText) {
+      ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "Noto Sans TC", sans-serif';
+      const pw = ctx.measureText(pillText).width + 10;
+      const ph = 17;
+      ctx.fillStyle = 'rgba(13, 19, 26, 0.9)';
+      ctx.strokeStyle = isSelected ? '#38bdf8' : 'rgba(244, 63, 94, 0.75)';
+      ctx.lineWidth = 1;
+      this.roundRect(ctx, sp.x - pw / 2, sp.y + pinR + 3, pw, ph, 5);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffe4e6';
+      ctx.fillText(pillText, sp.x, sp.y + pinR + 11.5);
+    }
     ctx.restore();
   }
 
