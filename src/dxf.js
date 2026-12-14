@@ -10,7 +10,8 @@ import {
   computeOpeningGeometries,
   computeBeamGeometries,
   computeProjectBounds,
-  getFurnitureCorners
+  getFurnitureCorners,
+  getColumnCorners
 } from './geometry.js';
 
 function pair(code, value) {
@@ -125,6 +126,7 @@ export function generateDxf(project) {
     { name: 'A-DOOR-WIN', color: 3, ltype: 'CONTINUOUS' },
     { name: 'A-CLNG', color: 6, ltype: 'DASHED' },
     { name: 'S-BEAM', color: 5, ltype: 'DASHED' },
+    { name: 'S-COL', color: 1, ltype: 'CONTINUOUS' },
     { name: 'A-FURN', color: 92, ltype: 'DASHED' },
     { name: 'A-CABN', color: 40, ltype: 'CONTINUOUS' },
     { name: 'A-DIM', color: 2, ltype: 'CONTINUOUS' },
@@ -449,6 +451,95 @@ export function generateDxf(project) {
       const rad = (deg * Math.PI) / 180;
       const offDist = labelH * 1.35;
       emitText('A-NOTE', f.x + Math.sin(rad) * offDist, f.y - Math.cos(rad) * offDist, labelH * 0.9, cleanNote, deg);
+    }
+  });
+
+  // 5.5 獨立柱（S-COL：方柱 4 外框線 + X 交叉線；圓柱 CIRCLE + 十字中心線）
+  const columnItems = (project.extensions && project.extensions.columns) || [];
+  columnItems.forEach((col, idx) => {
+    const layerName = 'S-COL';
+    const isCircle = col.shape === 'circle';
+    const hTag = Number.isFinite(col.heightCm) && col.heightCm > 0 ? ` H:${formatCm(col.heightCm)}` : '';
+    const colTitle = sanitizeDxfText(col.name) || `C${idx + 1}`;
+    let deg = isCircle ? 0 : Number(col.angleDeg) || 0;
+    while (deg > 90) deg -= 180;
+    while (deg <= -90) deg += 180;
+
+    let minSpan = 40;
+    let cLabel = '';
+
+    if (isCircle) {
+      const dia = Number(col.diameterCm) || 60;
+      const r = dia / 2;
+      minSpan = dia;
+      cLabel = `${colTitle} D${formatCm(dia)}${hTag}`;
+
+      out += pair(0, 'CIRCLE');
+      out += pair(8, layerName);
+      out += pair(10, fmtCoord(col.x));
+      out += pair(20, fmtCoord(col.y));
+      out += pair(30, '0.000000');
+      out += pair(40, fmtCoord(r));
+
+      // 圓柱十字中心線
+      const crossLines = [
+        [col.x - r, col.y, col.x + r, col.y],
+        [col.x, col.y - r, col.x, col.y + r]
+      ];
+      for (const [x1, y1, x2, y2] of crossLines) {
+        out += pair(0, 'LINE');
+        out += pair(8, layerName);
+        out += pair(6, 'CONTINUOUS');
+        out += pair(10, fmtCoord(x1));
+        out += pair(20, fmtCoord(y1));
+        out += pair(30, '0.000000');
+        out += pair(11, fmtCoord(x2));
+        out += pair(21, fmtCoord(y2));
+        out += pair(31, '0.000000');
+      }
+    } else {
+      const corners = getColumnCorners(col);
+      minSpan = Math.min(col.widthCm || 60, col.depthCm || 60);
+      cLabel = `${colTitle} ${formatCm(col.widthCm)}x${formatCm(col.depthCm)}${hTag}`;
+
+      for (let i = 0; i < 4; i++) {
+        const a = corners[i];
+        const b = corners[(i + 1) % 4];
+        out += pair(0, 'LINE');
+        out += pair(8, layerName);
+        out += pair(6, 'CONTINUOUS');
+        out += pair(10, fmtCoord(a.x));
+        out += pair(20, fmtCoord(a.y));
+        out += pair(30, '0.000000');
+        out += pair(11, fmtCoord(b.x));
+        out += pair(21, fmtCoord(b.y));
+        out += pair(31, '0.000000');
+      }
+      // 方柱 X 交叉線（結構柱 CAD 慣例）
+      for (const [ia, ib] of [
+        [0, 2],
+        [1, 3]
+      ]) {
+        out += pair(0, 'LINE');
+        out += pair(8, layerName);
+        out += pair(6, 'CONTINUOUS');
+        out += pair(10, fmtCoord(corners[ia].x));
+        out += pair(20, fmtCoord(corners[ia].y));
+        out += pair(30, '0.000000');
+        out += pair(11, fmtCoord(corners[ib].x));
+        out += pair(21, fmtCoord(corners[ib].y));
+        out += pair(31, '0.000000');
+      }
+    }
+
+    const labelH = Math.max(3.2, Math.min(textHeight * 0.78, minSpan * 0.26));
+    emitText(layerName, col.x, col.y, labelH, cLabel, deg);
+
+    const cleanNote = sanitizeDxfText(col.note);
+    if (cleanNote) {
+      const rad = (deg * Math.PI) / 180;
+      const offDist = labelH * 1.4;
+      emitText('A-NOTE', col.x + Math.sin(rad) * offDist, col.y - Math.cos(rad) * offDist, labelH * 0.9, cleanNote, deg);
     }
   });
 

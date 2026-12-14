@@ -297,6 +297,29 @@
           "type": "array",
           "default": [],
           "description": "外露梁清單（S-BEAM，記錄地板到梁底淨高）"
+        },
+        "columns": {
+          "type": "array",
+          "default": [],
+          "description": "結構獨立柱清單（S-COL，支援方柱與圓柱）",
+          "items": {
+            "type": "object",
+            "required": ["id", "shape", "x", "y"],
+            "properties": {
+              "id": { "type": "string" },
+              "shape": { "type": "string", "enum": ["rect", "circle"], "default": "rect" },
+              "name": { "type": "string", "default": "獨立柱" },
+              "x": { "type": "number" },
+              "y": { "type": "number" },
+              "widthCm": { "type": "number", "exclusiveMinimum": 0, "maximum": 1000 },
+              "depthCm": { "type": "number", "exclusiveMinimum": 0, "maximum": 1000 },
+              "diameterCm": { "type": "number", "exclusiveMinimum": 0, "maximum": 1000 },
+              "angleDeg": { "type": "number", "default": 0 },
+              "heightCm": { "type": ["number", "null"], "default": null },
+              "note": { "type": "string", "default": "" },
+              "layer": { "type": "string", "default": "S-COL" }
+            }
+          }
         }
       },
       "additionalProperties": true

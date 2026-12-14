@@ -63,6 +63,7 @@ export function createEmptyProject(name = '新丈量空間') {
       furniture: [],
       ceilings: [],
       beams: [],
+      columns: [],
       voiceNotes: []
     }
   };
@@ -225,6 +226,7 @@ export function createSampleProject() {
           layer: 'S-BEAM'
         }
       ],
+      columns: [],
       voiceNotes: []
     }
   };
@@ -240,6 +242,7 @@ export class MeasureStore {
     this.selectedBeamId = null;
     this.selectedCeilingZoneId = null;
     this.selectedFurnitureId = null;
+    this.selectedColumnId = null;
     this.selectedVoiceNoteId = null;
     this.selectedOpening = null;
     this.history = [];
@@ -322,6 +325,7 @@ export class MeasureStore {
         furniture: Array.isArray(rawExt.furniture) ? rawExt.furniture : [],
         ceilings: Array.isArray(rawExt.ceilings) ? rawExt.ceilings : [],
         beams: Array.isArray(rawExt.beams) ? rawExt.beams : [],
+        columns: Array.isArray(rawExt.columns) ? rawExt.columns : [],
         voiceNotes: Array.isArray(rawExt.voiceNotes) ? rawExt.voiceNotes : []
       }
     };
@@ -378,6 +382,7 @@ export class MeasureStore {
     this.selectedBeamId = null;
     this.selectedCeilingZoneId = null;
     this.selectedFurnitureId = null;
+    this.selectedColumnId = null;
     this.selectedVoiceNoteId = null;
     this.selectedOpening = null;
     this.saveToStorage();
@@ -401,6 +406,7 @@ export class MeasureStore {
     this.selectedBeamId = null;
     this.selectedCeilingZoneId = null;
     this.selectedFurnitureId = null;
+    this.selectedColumnId = null;
     this.selectedVoiceNoteId = null;
     this.selectedOpening = null;
     this.saveToStorage();
@@ -551,6 +557,7 @@ export class MeasureStore {
         this.selectedBeamId ||
         this.selectedCeilingZoneId ||
         this.selectedFurnitureId ||
+        this.selectedColumnId ||
         this.selectedVoiceNoteId ||
         this.selectedOpening
     );
@@ -559,6 +566,7 @@ export class MeasureStore {
     this.selectedBeamId = null;
     this.selectedCeilingZoneId = null;
     this.selectedFurnitureId = null;
+    this.selectedColumnId = null;
     this.selectedVoiceNoteId = null;
     this.selectedOpening = null;
     if (notify && hadAny) this.notify();
@@ -573,6 +581,12 @@ export class MeasureStore {
   selectFurniture(furnitureId) {
     this.clearSelections({ notify: false });
     this.selectedFurnitureId = furnitureId;
+    this.notify();
+  }
+
+  selectColumn(columnId) {
+    this.clearSelections({ notify: false });
+    this.selectedColumnId = columnId;
     this.notify();
   }
 
@@ -1200,6 +1214,169 @@ export class MeasureStore {
     this.notify();
   }
 
+  // ==================== 獨立柱 (S-COL 方柱／圓柱) ====================
+
+  addColumn({
+    shape = 'rect',
+    name = '',
+    x = 0,
+    y = 0,
+    widthCm = 60,
+    depthCm = 60,
+    diameterCm = 60,
+    heightCm = null,
+    angleDeg = 0,
+    note = ''
+  }) {
+    this.pushHistory();
+    const p = this.project;
+    if (!Array.isArray(p.extensions.columns)) p.extensions.columns = [];
+    const normShape = shape === 'circle' ? 'circle' : 'rect';
+    const normAng = normShape === 'circle' ? 0 : (((Number(angleDeg) || 0) % 360) + 360) % 360;
+    const w = Math.max(5, Math.min(1000, round1(widthCm || 60)));
+    const d = Math.max(5, Math.min(1000, round1(depthCm || 60)));
+    const dia = Math.max(5, Math.min(1000, round1(diameterCm || 60)));
+    const idx = p.extensions.columns.length + 1;
+    const item = {
+      id: makeId('col'),
+      shape: normShape,
+      name: String(name || '').trim() || `C${idx}`,
+      x: round1(x),
+      y: round1(y),
+      widthCm: w,
+      depthCm: d,
+      diameterCm: dia,
+      angleDeg: Math.round(normAng * 10) / 10,
+      heightCm: Number.isFinite(heightCm) && heightCm > 0 ? round1(heightCm) : null,
+      note: String(note || '').trim(),
+      layer: 'S-COL'
+    };
+    p.extensions.columns.push(item);
+    this.clearSelections({ notify: false });
+    this.selectedColumnId = item.id;
+    this.saveToStorage();
+    this.notify();
+    return item;
+  }
+
+  updateColumn(columnId, patch, { recordHistory = true } = {}) {
+    const p = this.project;
+    const item = (p.extensions.columns || []).find((c) => c.id === columnId);
+    if (!item) return false;
+    if (recordHistory) this.pushHistory();
+
+    if (patch.shape === 'rect' || patch.shape === 'circle') {
+      item.shape = patch.shape;
+      if (item.shape === 'circle') item.angleDeg = 0;
+    }
+    if (typeof patch.name === 'string' && patch.name.trim()) {
+      item.name = patch.name.trim();
+    }
+    if (Number.isFinite(patch.x)) item.x = round1(patch.x);
+    if (Number.isFinite(patch.y)) item.y = round1(patch.y);
+    if (Number.isFinite(patch.widthCm) && patch.widthCm >= 5) {
+      item.widthCm = Math.min(1000, round1(patch.widthCm));
+    }
+    if (Number.isFinite(patch.depthCm) && patch.depthCm >= 5) {
+      item.depthCm = Math.min(1000, round1(patch.depthCm));
+    }
+    if (Number.isFinite(patch.diameterCm) && patch.diameterCm >= 5) {
+      item.diameterCm = Math.min(1000, round1(patch.diameterCm));
+    }
+    if (patch.heightCm === null) {
+      item.heightCm = null;
+    } else if (Number.isFinite(patch.heightCm) && patch.heightCm > 0) {
+      item.heightCm = round1(patch.heightCm);
+    }
+    if (Number.isFinite(patch.angleDeg) && item.shape !== 'circle') {
+      const normAng = ((Number(patch.angleDeg) % 360) + 360) % 360;
+      item.angleDeg = Math.round(normAng * 10) / 10;
+    }
+    if (typeof patch.note === 'string') {
+      item.note = patch.note.trim();
+    }
+
+    this.saveToStorage();
+    this.notify();
+    return true;
+  }
+
+  duplicateColumn(columnId, offsetCm = 30) {
+    const p = this.project;
+    const src = (p.extensions.columns || []).find((c) => c.id === columnId);
+    if (!src) return null;
+    return this.addColumn({
+      shape: src.shape,
+      name: '',
+      x: src.x + offsetCm,
+      y: src.y - offsetCm,
+      widthCm: src.widthCm,
+      depthCm: src.depthCm,
+      diameterCm: src.diameterCm,
+      heightCm: src.heightCm,
+      angleDeg: src.angleDeg,
+      note: src.note
+    });
+  }
+
+  mirrorColumn(columnId) {
+    const p = this.project;
+    const src = (p.extensions.columns || []).find((c) => c.id === columnId);
+    if (!src) return false;
+    this.pushHistory();
+
+    let bounds = null;
+    if (Array.isArray(p.nodes) && p.nodes.length >= 2) {
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const n of p.nodes) {
+        minX = Math.min(minX, n.x);
+        minY = Math.min(minY, n.y);
+        maxX = Math.max(maxX, n.x);
+        maxY = Math.max(maxY, n.y);
+      }
+      if (Number.isFinite(minX)) {
+        bounds = { minX, minY, maxX, maxY, width: maxX - minX, height: maxY - minY };
+      }
+    }
+    const curAng = Number(src.angleDeg) || 0;
+
+    if (bounds && bounds.width >= 20) {
+      const midX = (bounds.minX + bounds.maxX) / 2;
+      const midY = (bounds.minY + bounds.maxY) / 2;
+      if (Math.abs(src.x - midX) > 4) {
+        src.x = round1(2 * midX - src.x);
+        if (src.shape !== 'circle') {
+          src.angleDeg = Math.round((((180 - curAng) % 360) + 360) % 360 * 10) / 10;
+        }
+      } else if (bounds.height >= 20 && Math.abs(src.y - midY) > 4) {
+        src.y = round1(2 * midY - src.y);
+        if (src.shape !== 'circle') {
+          src.angleDeg = Math.round((((-curAng) % 360) + 360) % 360 * 10) / 10;
+        }
+      } else if (src.shape !== 'circle') {
+        src.angleDeg = Math.round((((curAng + 180) % 360) + 360) % 360 * 10) / 10;
+      }
+    } else if (src.shape !== 'circle') {
+      src.angleDeg = Math.round((((curAng + 180) % 360) + 360) % 360 * 10) / 10;
+    }
+
+    this.saveToStorage();
+    this.notify();
+    return true;
+  }
+
+  deleteColumn(columnId) {
+    this.pushHistory();
+    const p = this.project;
+    p.extensions.columns = (p.extensions.columns || []).filter((c) => c.id !== columnId);
+    if (this.selectedColumnId === columnId) this.selectedColumnId = null;
+    this.saveToStorage();
+    this.notify();
+  }
+
   // ==================== 現場錄音記事（中繼資料） ====================
 
   addVoiceNote({
@@ -1297,6 +1474,7 @@ export class MeasureStore {
     this.selectedBeamId = null;
     this.selectedCeilingZoneId = null;
     this.selectedFurnitureId = null;
+    this.selectedColumnId = null;
     this.selectedVoiceNoteId = null;
     this.selectedOpening = null;
     this.restoreActiveNode();
@@ -1347,6 +1525,7 @@ export class MeasureStore {
     p.extensions.furniture = [];
     p.extensions.ceilings = [];
     p.extensions.beams = [];
+    p.extensions.columns = [];
     p.extensions.voiceNotes = [];
     p.extensions.ceilingBase = { mode: 'sh', heightCm: null, slabHeightCm: null, floorLevelCm: 0 };
     this.activeNodeId = null;
@@ -1355,6 +1534,7 @@ export class MeasureStore {
     this.selectedBeamId = null;
     this.selectedCeilingZoneId = null;
     this.selectedFurnitureId = null;
+    this.selectedColumnId = null;
     this.selectedVoiceNoteId = null;
     this.selectedOpening = null;
     this.saveToStorage();

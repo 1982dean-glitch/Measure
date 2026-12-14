@@ -15,7 +15,9 @@ import {
   findTriangulationCandidates,
   detectWallCrossing,
   getNodeMap,
-  computeWallAttachedFurniturePose
+  computeWallAttachedFurniturePose,
+  findNearestReferenceWallsForObject,
+  computeObjectPosFromWallDistances
 } from './geometry.js';
 import {
   saveAudioBlob,
@@ -35,6 +37,7 @@ const DEFAULT_LAYERS = {
   checks: true,
   beams: true,
   ceilings: true,
+  columns: true,
   movableFurniture: true,
   fixedFurniture: true,
   voicePins: true
@@ -43,9 +46,11 @@ const DEFAULT_LAYERS = {
 class MeasureApp {
   constructor() {
     this.store = new MeasureStore();
-    this.mode = 'draw'; // 'draw' | 'check' | 'beam' | 'furniture' | 'ceiling_zone' | 'voice_pin' | 'pan'
-    this.objectSubMode = 'furniture'; // 'furniture' | 'beam'
+    this.mode = 'draw'; // 'draw' | 'check' | 'beam' | 'column' | 'furniture' | 'ceiling_zone' | 'voice_pin' | 'pan'
+    this.structureSubMode = 'beam'; // 'ceiling_zone' | 'column' | 'beam'
     this.listTab = 'checks'; // 'checks' | 'furniture' | 'voice'
+    this.columnModalCtx = null;
+    this.wallDistCtx = null;
     this.layerVisibility = this.loadLayerVisibilityPref();
     this.toastTimer = null;
 
@@ -102,6 +107,7 @@ class MeasureApp {
       btnQuickCloseSel1: document.getElementById('btnQuickCloseSel1'),
       furnQuickActions: document.getElementById('furnQuickActions'),
       btnQuickMoveFurn: document.getElementById('btnQuickMoveFurn'),
+      btnQuickWallDist: document.getElementById('btnQuickWallDist'),
       btnQuickRotFurn: document.getElementById('btnQuickRotFurn'),
       btnQuickMirrorFurn: document.getElementById('btnQuickMirrorFurn'),
       btnQuickDupFurn: document.getElementById('btnQuickDupFurn'),
@@ -125,14 +131,18 @@ class MeasureApp {
       btnRecordVoice: document.getElementById('btnRecordVoice'),
       btnCancelRecord: document.getElementById('btnCancelRecord'),
       btnOpenVoiceList: document.getElementById('btnOpenVoiceList'),
-      objectSubBar: document.getElementById('objectSubBar'),
-      btnSubFurniture: document.getElementById('btnSubFurniture'),
+      structureSubBar: document.getElementById('structureSubBar'),
+      btnSubCeiling: document.getElementById('btnSubCeiling'),
+      btnSubColumn: document.getElementById('btnSubColumn'),
       btnSubBeam: document.getElementById('btnSubBeam'),
+      checkMenuPanel: document.getElementById('checkMenuPanel'),
+      btnMenuAddCheck: document.getElementById('btnMenuAddCheck'),
+      btnMenuOpenList: document.getElementById('btnMenuOpenList'),
       scaleLabel: document.getElementById('scaleLabel'),
       scaleBar: document.getElementById('scaleBar'),
       modeDraw: document.getElementById('modeDraw'),
-      modeCheck: document.getElementById('modeCheck'),
-      modeBeam: document.getElementById('modeBeam'),
+      modeFurniture: document.getElementById('modeFurniture'),
+      modeStructure: document.getElementById('modeStructure'),
       modePan: document.getElementById('modePan'),
       btnCheckList: document.getElementById('btnCheckList'),
       checkCountBadge: document.getElementById('checkCountBadge'),
@@ -305,7 +315,39 @@ class MeasureApp {
       btnImportJson: document.getElementById('btnImportJson'),
       btnClearCurrent: document.getElementById('btnClearCurrent'),
       jsonFileInput: document.getElementById('jsonFileInput'),
-      projectListContainer: document.getElementById('projectListContainer')
+      projectListContainer: document.getElementById('projectListContainer'),
+
+      // 獨立柱 (S-COL) 彈窗
+      columnModal: document.getElementById('columnModal'),
+      columnModalTitle: document.getElementById('columnModalTitle'),
+      btnCloseColumnModal: document.getElementById('btnCloseColumnModal'),
+      columnShapeGroup: document.getElementById('columnShapeGroup'),
+      colNameInput: document.getElementById('colNameInput'),
+      colRectFields: document.getElementById('colRectFields'),
+      colWidthInput: document.getElementById('colWidthInput'),
+      colDepthInput: document.getElementById('colDepthInput'),
+      colCircleFields: document.getElementById('colCircleFields'),
+      colDiameterInput: document.getElementById('colDiameterInput'),
+      colHeightInput: document.getElementById('colHeightInput'),
+      colAngleLabel: document.getElementById('colAngleLabel'),
+      colAngleInput: document.getElementById('colAngleInput'),
+      colNoteInput: document.getElementById('colNoteInput'),
+      btnSaveColumn: document.getElementById('btnSaveColumn'),
+      colEditExtraActions: document.getElementById('colEditExtraActions'),
+      btnDuplicateColumn: document.getElementById('btnDuplicateColumn'),
+      btnDeleteColumn: document.getElementById('btnDeleteColumn'),
+
+      // 距牆精準定位彈窗
+      wallDistModal: document.getElementById('wallDistModal'),
+      wallDistModalTitle: document.getElementById('wallDistModalTitle'),
+      btnCloseWallDistModal: document.getElementById('btnCloseWallDistModal'),
+      wallDistRefALabel: document.getElementById('wallDistRefALabel'),
+      btnCycleWallRefs: document.getElementById('btnCycleWallRefs'),
+      wallDistAInput: document.getElementById('wallDistAInput'),
+      wallDistBWrap: document.getElementById('wallDistBWrap'),
+      wallDistRefBLabel: document.getElementById('wallDistRefBLabel'),
+      wallDistBInput: document.getElementById('wallDistBInput'),
+      btnApplyWallDist: document.getElementById('btnApplyWallDist')
     };
   }
 
@@ -350,6 +392,12 @@ class MeasureApp {
       },
       onSelectFurniture: (furn) => {
         this.openFurnitureModalForEdit(furn);
+      },
+      onPlaceColumnAt: (worldPt) => {
+        this.openColumnModalForCanvasPoint(worldPt);
+      },
+      onSelectColumn: (col) => {
+        this.openColumnModalForEdit(col);
       },
       onQuickSetWallSide: (segmentId, side) => {
         if (this.store.setSegmentWallOffset(segmentId, side)) {
@@ -419,6 +467,21 @@ class MeasureApp {
         if (depth === 0) this.pushBackGuard();
         return;
       }
+      if (!this.el.checkMenuPanel.classList.contains('hidden')) {
+        this.closeFloatingPanels();
+        if (depth === 0) this.pushBackGuard();
+        return;
+      }
+      if (!this.el.wallDistModal.classList.contains('hidden')) {
+        this.el.wallDistModal.classList.add('hidden');
+        if (depth === 0) this.pushBackGuard();
+        return;
+      }
+      if (!this.el.columnModal.classList.contains('hidden')) {
+        this.el.columnModal.classList.add('hidden');
+        if (depth === 0) this.pushBackGuard();
+        return;
+      }
       if (!this.el.voiceMemoModal.classList.contains('hidden')) {
         this.closeVoiceMemoModal();
         if (depth === 0) this.pushBackGuard();
@@ -460,8 +523,13 @@ class MeasureApp {
         return;
       }
 
-      // 若畫布上有選取中的物件（牆線/家具/門窗），系統返回先取消選取
-      if (this.store.selectedSegmentId || this.store.selectedFurnitureId || this.store.selectedOpening) {
+      // 若畫布上有選取中的物件（牆線/家具/獨立柱/門窗），系統返回先取消選取
+      if (
+        this.store.selectedSegmentId ||
+        this.store.selectedFurnitureId ||
+        this.store.selectedColumnId ||
+        this.store.selectedOpening
+      ) {
         this.store.clearSelections();
         if (depth === 0) this.pushBackGuard();
         return;
@@ -528,9 +596,20 @@ class MeasureApp {
       if (seg) this.openKeypadForEditSegment(seg);
     });
     this.el.btnQuickMoveFurn.addEventListener('click', () => {
-      this.showToast('請直接按住藍框家具拖曳即可自由移動');
+      this.showToast('請直接按住藍框物件拖曳移動（靠牆自動磁吸貼附）');
+    });
+    this.el.btnQuickWallDist.addEventListener('click', () => {
+      this.openWallDistModal();
     });
     this.el.btnQuickRotFurn.addEventListener('click', () => {
+      if (this.store.selectedColumnId) {
+        const col = (this.store.project.extensions.columns || []).find((x) => x.id === this.store.selectedColumnId);
+        if (!col || col.shape === 'circle') return;
+        const nextAng = (((Number(col.angleDeg) || 0) + 45) % 360 + 360) % 360;
+        this.store.updateColumn(col.id, { angleDeg: nextAng });
+        this.showToast(`已旋轉獨立柱至 ${Math.round(nextAng)}°`);
+        return;
+      }
       const f = (this.store.project.extensions.furniture || []).find((x) => x.id === this.store.selectedFurnitureId);
       if (!f) return;
       const nextAng = (((Number(f.angleDeg) || 0) + 45) % 360 + 360) % 360;
@@ -538,18 +617,34 @@ class MeasureApp {
       this.showToast(`已旋轉至 ${Math.round(nextAng)}°`);
     });
     this.el.btnQuickMirrorFurn.addEventListener('click', () => {
+      if (this.store.selectedColumnId) {
+        if (this.store.mirrorColumn(this.store.selectedColumnId)) {
+          this.showToast('已鏡射翻轉獨立柱');
+        }
+        return;
+      }
       const fId = this.store.selectedFurnitureId;
       if (fId && this.store.mirrorFurniture(fId)) {
         this.showToast('已鏡射翻轉物件');
       }
     });
     this.el.btnQuickDupFurn.addEventListener('click', () => {
+      if (this.store.selectedColumnId) {
+        const copy = this.store.duplicateColumn(this.store.selectedColumnId, 35);
+        if (copy) this.showToast(`已複製獨立柱「${copy.name}」，按住即可拖移`);
+        return;
+      }
       const fId = this.store.selectedFurnitureId;
       if (!fId) return;
       const copy = this.store.duplicateFurniture(fId, 35);
       if (copy) this.showToast(`已複製「${copy.name}」，按住即可拖移`);
     });
     this.el.btnQuickEditFurn.addEventListener('click', () => {
+      if (this.store.selectedColumnId) {
+        const col = (this.store.project.extensions.columns || []).find((x) => x.id === this.store.selectedColumnId);
+        if (col) this.openColumnModalForEdit(col);
+        return;
+      }
       const f = (this.store.project.extensions.furniture || []).find((x) => x.id === this.store.selectedFurnitureId);
       if (f) this.openFurnitureModalForEdit(f);
     });
@@ -978,18 +1073,18 @@ class MeasureApp {
       });
     });
 
-    // 底部 4 顆主操作列與模式切換
+    // 底部 4 顆主操作列與模式切換（畫牆線 | 家具 | 結構 | 檢核表）
     this.el.modeDraw.addEventListener('click', () => {
       this.closeFloatingPanels();
       this.setMode('draw');
     });
-    this.el.modeCheck.addEventListener('click', () => {
+    this.el.modeFurniture.addEventListener('click', () => {
       this.closeFloatingPanels();
-      this.setMode('check');
+      this.setMode('furniture');
     });
-    this.el.modeBeam.addEventListener('click', () => {
+    this.el.modeStructure.addEventListener('click', () => {
       this.closeFloatingPanels();
-      this.setMode(this.objectSubMode || 'furniture');
+      this.setMode(this.structureSubMode || 'beam');
     });
     this.el.modePan.addEventListener('click', () => {
       this.closeFloatingPanels();
@@ -997,19 +1092,72 @@ class MeasureApp {
       this.setMode(nextMode);
       this.showToast(nextMode === 'pan' ? '已鎖定「純平移檢視」模式（不會誤畫線）' : '已切回「畫牆線」模式');
     });
-    this.el.btnCheckList.addEventListener('click', () => {
+    this.el.btnCheckList.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = this.el.checkMenuPanel.classList.contains('hidden');
+      this.closeFloatingPanels();
+      if (willOpen) {
+        this.el.checkMenuPanel.classList.remove('hidden');
+        this.el.btnCheckList.classList.add('active');
+        if (this.pushBackGuard) this.pushBackGuard();
+      }
+    });
+    this.el.btnMenuAddCheck.addEventListener('click', () => {
+      this.closeFloatingPanels();
+      this.setMode('check');
+      this.showToast('十字檢核：拖曳節點/牆線立即拉線，滑動空白＝平移、長按＝自由起點');
+    });
+    this.el.btnMenuOpenList.addEventListener('click', () => {
       this.closeFloatingPanels();
       this.openCheckListModal();
     });
 
-    this.el.btnSubFurniture.addEventListener('click', () => {
-      this.objectSubMode = 'furniture';
-      this.setMode('furniture');
+    this.el.btnSubCeiling.addEventListener('click', () => {
+      this.structureSubMode = 'ceiling_zone';
+      this.setMode('ceiling_zone');
+    });
+    this.el.btnSubColumn.addEventListener('click', () => {
+      this.structureSubMode = 'column';
+      this.setMode('column');
     });
     this.el.btnSubBeam.addEventListener('click', () => {
-      this.objectSubMode = 'beam';
+      this.structureSubMode = 'beam';
       this.setMode('beam');
     });
+
+    // 獨立柱 (S-COL) 彈窗事件
+    this.el.btnCloseColumnModal.addEventListener('click', () => this.el.columnModal.classList.add('hidden'));
+    this.el.columnModal.addEventListener('click', (e) => {
+      if (e.target === this.el.columnModal) this.el.columnModal.classList.add('hidden');
+    });
+    this.el.columnShapeGroup.querySelectorAll('.seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!this.columnModalCtx) return;
+        this.columnModalCtx.shape = btn.dataset.shape === 'circle' ? 'circle' : 'rect';
+        this.renderColumnModalShapeUi();
+      });
+    });
+    this.el.btnSaveColumn.addEventListener('click', () => this.saveColumnModal());
+    this.el.btnDuplicateColumn.addEventListener('click', () => {
+      if (!this.columnModalCtx || !this.columnModalCtx.columnId) return;
+      const copy = this.store.duplicateColumn(this.columnModalCtx.columnId, 35);
+      this.el.columnModal.classList.add('hidden');
+      if (copy) this.showToast(`已複製獨立柱「${copy.name}」，可拖曳位置`);
+    });
+    this.el.btnDeleteColumn.addEventListener('click', () => {
+      if (!this.columnModalCtx || !this.columnModalCtx.columnId) return;
+      this.store.deleteColumn(this.columnModalCtx.columnId);
+      this.el.columnModal.classList.add('hidden');
+      this.showToast('已刪除獨立柱');
+    });
+
+    // 距牆精準定位彈窗事件
+    this.el.btnCloseWallDistModal.addEventListener('click', () => this.el.wallDistModal.classList.add('hidden'));
+    this.el.wallDistModal.addEventListener('click', (e) => {
+      if (e.target === this.el.wallDistModal) this.el.wallDistModal.classList.add('hidden');
+    });
+    this.el.btnCycleWallRefs.addEventListener('click', () => this.cycleWallDistReferences());
+    this.el.btnApplyWallDist.addEventListener('click', () => this.applyWallDistModal());
 
     // 大鍵盤事件
     this.el.btnKeypadCancel.addEventListener('click', () => this.closeKeypad());
@@ -1101,9 +1249,8 @@ class MeasureApp {
     this.el.btnAddCheckFromList.addEventListener('click', () => {
       this.el.checkListModal.classList.add('hidden');
       if (this.listTab === 'furniture') {
-        this.objectSubMode = 'furniture';
         this.setMode('furniture');
-        this.showToast('在圖面上點一下（或拖曳框選）即可放置家具／固定櫃');
+        this.showToast('在圖面上點一下即可放置家具／固定櫃（結構 → 獨立柱可放柱）');
       } else if (this.listTab === 'voice') {
         this.toggleVoiceRecording();
       } else {
@@ -1191,6 +1338,9 @@ class MeasureApp {
   setMode(mode) {
     this.mode = mode;
     this.canvasCtrl.setMode(mode);
+    if (mode === 'beam' || mode === 'column' || mode === 'ceiling_zone') {
+      this.structureSubMode = mode;
+    }
     // 切換到特定物件編輯模式時，自動打開對應圖層避免畫出來看不到
     if (mode === 'check' && !this.layerVisibility.checks) {
       this.updateLayerVisibility({ checks: true });
@@ -1198,6 +1348,8 @@ class MeasureApp {
       this.updateLayerVisibility({ beams: true });
     } else if (mode === 'ceiling_zone' && !this.layerVisibility.ceilings) {
       this.updateLayerVisibility({ ceilings: true });
+    } else if (mode === 'column' && !this.layerVisibility.columns) {
+      this.updateLayerVisibility({ columns: true });
     } else if (mode === 'furniture' && (!this.layerVisibility.movableFurniture || !this.layerVisibility.fixedFurniture)) {
       this.updateLayerVisibility({ movableFurniture: true, fixedFurniture: true });
     } else if (mode === 'voice_pin' && !this.layerVisibility.voicePins) {
@@ -1215,6 +1367,7 @@ class MeasureApp {
           checks: parsed.checks !== false,
           beams: parsed.beams !== false,
           ceilings: parsed.ceilings !== false,
+          columns: parsed.columns !== false,
           movableFurniture: parsed.movableFurniture !== false,
           fixedFurniture: parsed.fixedFurniture !== false,
           voicePins: parsed.voicePins !== false
@@ -1244,6 +1397,7 @@ class MeasureApp {
       checks: v,
       beams: v,
       ceilings: v,
+      columns: v,
       movableFurniture: v,
       fixedFurniture: v,
       voicePins: v
@@ -1256,6 +1410,8 @@ class MeasureApp {
     if (this.el.paramDrawerPanel) this.el.paramDrawerPanel.classList.add('hidden');
     if (this.el.btnParamDrawer) this.el.btnParamDrawer.classList.remove('active');
     if (this.el.paramDrawerArrow) this.el.paramDrawerArrow.textContent = '▴';
+    if (this.el.checkMenuPanel) this.el.checkMenuPanel.classList.add('hidden');
+    if (this.el.btnCheckList) this.el.btnCheckList.classList.remove('active');
   }
 
   openLayerModal() {
@@ -1323,6 +1479,9 @@ class MeasureApp {
     const selFurn = this.store.selectedFurnitureId
       ? (p.extensions.furniture || []).find((f) => f.id === this.store.selectedFurnitureId)
       : null;
+    const selCol = this.store.selectedColumnId
+      ? (p.extensions.columns || []).find((c) => c.id === this.store.selectedColumnId)
+      : null;
     let selOp = null;
     if (this.store.selectedOpening) {
       const oSeg = p.segments.find((s) => s.id === this.store.selectedOpening.segmentId);
@@ -1332,11 +1491,11 @@ class MeasureApp {
       if (oSeg && oItem) selOp = oItem;
     }
 
-    const hasQuickSelection = Boolean(selSeg || selFurn || selOp);
+    const hasQuickSelection = Boolean(selSeg || selFurn || selCol || selOp);
     this.el.btnParamDrawer.classList.toggle('hidden', hasQuickSelection);
     this.el.selectionQuickBar.classList.toggle('hidden', !hasQuickSelection);
     this.el.segQuickActions.classList.toggle('hidden', !selSeg);
-    this.el.furnQuickActions.classList.toggle('hidden', !selFurn);
+    this.el.furnQuickActions.classList.toggle('hidden', !(selFurn || selCol));
     this.el.openingQuickActions.classList.toggle('hidden', !selOp);
 
     if (selSeg) {
@@ -1344,6 +1503,13 @@ class MeasureApp {
       this.el.segQuickActions.querySelectorAll('[data-wall-side]').forEach((btn) => {
         btn.classList.toggle('active', curSide === btn.dataset.wallSide);
       });
+    } else if (selCol) {
+      const isCircle = selCol.shape === 'circle';
+      this.el.btnQuickRotFurn.classList.toggle('hidden', isCircle);
+      this.el.btnQuickMirrorFurn.classList.toggle('hidden', isCircle);
+    } else if (selFurn) {
+      this.el.btnQuickRotFurn.classList.remove('hidden');
+      this.el.btnQuickMirrorFurn.classList.remove('hidden');
     } else if (selOp) {
       const isDoor = selOp.kind === 'door';
       this.el.btnQuickFlipSwing.classList.toggle('hidden', !isDoor);
@@ -1357,10 +1523,11 @@ class MeasureApp {
     this.el.checkCountBadge.classList.toggle('hidden', checkCount === 0);
 
     const beams = (p.extensions && p.extensions.beams) || [];
-    const furniture = (p.extensions && p.extensions.furniture) || [];
-    const objCount = beams.length + furniture.length;
-    this.el.beamCountBadge.textContent = String(objCount);
-    this.el.beamCountBadge.classList.toggle('hidden', objCount === 0);
+    const columns = (p.extensions && p.extensions.columns) || [];
+    const ceilings = (p.extensions && p.extensions.ceilings) || [];
+    const structCount = beams.length + columns.length + ceilings.length;
+    this.el.beamCountBadge.textContent = String(structCount);
+    this.el.beamCountBadge.classList.toggle('hidden', structCount === 0);
 
     const voiceNotes = (p.extensions && p.extensions.voiceNotes) || [];
     const isRecording = Boolean(this.mediaRecorder && this.mediaRecorder.state === 'recording');
@@ -1384,18 +1551,20 @@ class MeasureApp {
       this.el.btnCeilingBase.classList.remove('active');
     }
 
+    const isStructMode = this.mode === 'beam' || this.mode === 'column' || this.mode === 'ceiling_zone';
     this.el.modeDraw.classList.toggle('active', this.mode === 'draw');
-    this.el.modeCheck.classList.toggle('active', this.mode === 'check');
-    this.el.modeBeam.classList.toggle('active', this.mode === 'beam' || this.mode === 'furniture');
+    this.el.modeFurniture.classList.toggle('active', this.mode === 'furniture');
+    this.el.modeStructure.classList.toggle('active', isStructMode);
     this.el.modePan.classList.toggle('active', this.mode === 'pan');
     this.el.modePan.textContent = this.mode === 'pan' ? '✓ 取消純平移鎖定' : '✥ 純平移檢視模式';
 
-    const isObjMode = this.mode === 'beam' || this.mode === 'furniture';
-    this.el.objectSubBar.classList.toggle('hidden', !isObjMode);
-    this.el.btnSubFurniture.classList.toggle('active', this.mode === 'furniture');
+    this.el.structureSubBar.classList.toggle('hidden', !isStructMode);
+    this.el.btnSubCeiling.classList.toggle('active', this.mode === 'ceiling_zone');
+    this.el.btnSubColumn.classList.toggle('active', this.mode === 'column');
     this.el.btnSubBeam.classList.toggle('active', this.mode === 'beam');
-    this.el.btnSubFurniture.textContent = furniture.length > 0 ? `家具配置 (${furniture.length})` : '家具配置';
-    this.el.btnSubBeam.textContent = beams.length > 0 ? `外露梁 (${beams.length})` : '外露梁';
+    this.el.btnSubCeiling.textContent = ceilings.length > 0 ? `⬜ 天花落差 (${ceilings.length})` : '⬜ 天花落差';
+    this.el.btnSubColumn.textContent = columns.length > 0 ? `🏛️ 獨立柱 (${columns.length})` : '🏛️ 獨立柱';
+    this.el.btnSubBeam.textContent = beams.length > 0 ? `═ 外露梁 (${beams.length})` : '═ 外露梁';
 
     this.canvasCtrl.render();
   }
@@ -3172,13 +3341,14 @@ class MeasureApp {
     const p = this.store.project;
     const checks = p.checkLines || [];
     const furnList = (p.extensions && p.extensions.furniture) || [];
+    const colList = (p.extensions && p.extensions.columns) || [];
     const voiceNotes = (p.extensions && p.extensions.voiceNotes) || [];
 
     this.el.listDrawerTabGroup.querySelectorAll('.seg-btn').forEach((btn) => {
       const t = btn.dataset.tab;
       btn.classList.toggle('active', t === activeTab);
       if (t === 'checks') btn.textContent = `檢核線 (${checks.length})`;
-      else if (t === 'furniture') btn.textContent = `家具/櫃 (${furnList.length})`;
+      else if (t === 'furniture') btn.textContent = `家具/柱 (${furnList.length + colList.length})`;
       else if (t === 'voice') btn.textContent = `🎙️ 錄音 (${voiceNotes.length})`;
     });
 
@@ -3261,26 +3431,54 @@ class MeasureApp {
         }
       }
     } else if (activeTab === 'furniture') {
-      this.el.listDrawerTitle.textContent = '家具與固定櫃配置清單';
-      this.el.listDrawerSub.textContent = '點牆線選「＋貼牆家具」，或切換「家具配置」於圖面點放';
-      this.el.btnAddCheckFromList.textContent = '＋ 切換「家具配置」放物件';
+      this.el.listDrawerTitle.textContent = '家具、櫃體與獨立柱清單';
+      this.el.listDrawerSub.textContent = '點擊項目編輯尺寸或角度，於圖面選取後可使用「📍 距牆」精準定位';
+      this.el.btnAddCheckFromList.textContent = '＋ 切換「家具」模式點放';
 
       const movCount = furnList.filter((f) => f.kind !== 'fixed').length;
       const fixCount = furnList.filter((f) => f.kind === 'fixed').length;
       this.el.checkSummaryBar.innerHTML = `
-        <span class="summary-pill">共 ${furnList.length} 件物件</span>
-        <span class="summary-pill diff-ok">活動家具：${movCount}</span>
+        <span class="summary-pill">活動家具：${movCount}</span>
         <span class="summary-pill diff-warn">固定櫃體：${fixCount}</span>
+        <span class="summary-pill diff-ok">獨立柱：${colList.length}</span>
       `;
 
-      if (furnList.length === 0) {
+      if (furnList.length === 0 && colList.length === 0) {
         this.el.checkListContainer.innerHTML = `
           <div class="empty-state">
-            尚未加入家具或固定櫃。<br/>
-            點底部「家具/梁 → 家具配置」後在圖面點一下，或點牆線選「＋ 貼牆家具」即可快速紀錄大小。
+            尚未加入家具、固定櫃或獨立柱。<br/>
+            點底部「家具」或「結構 ▴ → 獨立柱」即可在圖面點放。
           </div>
         `;
       } else {
+        for (const col of colList) {
+          const isCircle = col.shape === 'circle';
+          const hText = Number.isFinite(col.heightCm) && col.heightCm > 0 ? ` × H${formatCm(col.heightCm)}` : '';
+          const sizeText = isCircle
+            ? `圓柱 Ø${formatCm(col.diameterCm)}${hText} cm`
+            : `方柱 ${formatCm(col.widthCm)} × ${formatCm(col.depthCm)}${hText} cm · ${Math.round(col.angleDeg || 0)}°`;
+          const row = document.createElement('div');
+          row.className = 'list-item';
+          row.innerHTML = `
+            <div class="list-item-main">
+              <div class="list-item-title">🏛️ ${this.escapeHtml(col.name || '柱')}${col.note ? ` · ${this.escapeHtml(col.note)}` : ''}</div>
+              <div class="list-item-sub">獨立柱 (S-COL) · ${sizeText}</div>
+            </div>
+            <div class="list-item-actions">
+              <button class="mini-btn" type="button" data-action="edit">編輯</button>
+              <button class="mini-btn danger" type="button" data-action="del">刪除</button>
+            </div>
+          `;
+          row.querySelector('[data-action="edit"]').addEventListener('click', () => {
+            this.el.checkListModal.classList.add('hidden');
+            this.openColumnModalForEdit(col);
+          });
+          row.querySelector('[data-action="del"]').addEventListener('click', () => {
+            this.store.deleteColumn(col.id);
+            this.openCheckListModal('furniture');
+          });
+          this.el.checkListContainer.appendChild(row);
+        }
         for (const f of furnList) {
           const kindTag = f.kind === 'fixed' ? '固定櫃 (A-CABN)' : '活動家具 (A-FURN)';
           const hText = Number.isFinite(f.heightCm) && f.heightCm > 0 ? ` × H${formatCm(f.heightCm)}` : '';
@@ -3411,6 +3609,7 @@ class MeasureApp {
     const p = this.store.project;
     const beams = (p.extensions && p.extensions.beams) || [];
     const ceilings = (p.extensions && p.extensions.ceilings) || [];
+    const columns = (p.extensions && p.extensions.columns) || [];
     const furniture = (p.extensions && p.extensions.furniture) || [];
     const voicePins = ((p.extensions && p.extensions.voiceNotes) || []).filter((v) => v && v.pin);
     if (
@@ -3418,6 +3617,7 @@ class MeasureApp {
       (p.checkLines || []).length === 0 &&
       beams.length === 0 &&
       ceilings.length === 0 &&
+      columns.length === 0 &&
       furniture.length === 0 &&
       voicePins.length === 0
     ) {
@@ -3430,6 +3630,228 @@ class MeasureApp {
     const fname = buildExportFilename(p.name, 'dxf');
     downloadTextFile(fname, dxfContent, 'application/dxf');
     this.showToast(`已匯出 AutoCAD 2D 圖檔：${fname}`);
+  }
+
+  // ==================== 獨立柱 (S-COL) 彈窗 ====================
+
+  renderColumnModalShapeUi() {
+    const isCircle = this.columnModalCtx && this.columnModalCtx.shape === 'circle';
+    this.el.columnShapeGroup.querySelectorAll('.seg-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.shape === (isCircle ? 'circle' : 'rect'));
+    });
+    this.el.colRectFields.classList.toggle('hidden', isCircle);
+    this.el.colCircleFields.classList.toggle('hidden', !isCircle);
+    this.el.colAngleLabel.classList.toggle('hidden', isCircle);
+  }
+
+  openColumnModalForCanvasPoint(worldPt) {
+    const p = this.store.project;
+    const nextIdx = ((p.extensions && p.extensions.columns) || []).length + 1;
+    this.columnModalCtx = {
+      mode: 'new',
+      columnId: null,
+      shape: 'rect',
+      x: round1(worldPt.x),
+      y: round1(worldPt.y)
+    };
+    this.el.columnModalTitle.textContent = '新增獨立結構柱 (S-COL)';
+    this.el.colNameInput.value = `C${nextIdx}`;
+    this.el.colWidthInput.value = '60';
+    this.el.colDepthInput.value = '60';
+    this.el.colDiameterInput.value = '60';
+    this.el.colHeightInput.value = '';
+    this.el.colAngleInput.value = '0';
+    this.el.colNoteInput.value = '';
+    this.el.btnSaveColumn.textContent = '確定放置獨立柱';
+    this.el.colEditExtraActions.classList.add('hidden');
+    this.renderColumnModalShapeUi();
+    this.el.columnModal.classList.remove('hidden');
+    if (this.pushBackGuard) this.pushBackGuard();
+  }
+
+  openColumnModalForEdit(col) {
+    this.columnModalCtx = {
+      mode: 'edit',
+      columnId: col.id,
+      shape: col.shape === 'circle' ? 'circle' : 'rect',
+      x: col.x,
+      y: col.y
+    };
+    this.el.columnModalTitle.textContent = `編輯獨立柱：${col.name || '柱'}`;
+    this.el.colNameInput.value = col.name || '';
+    this.el.colWidthInput.value = formatCm(col.widthCm || 60);
+    this.el.colDepthInput.value = formatCm(col.depthCm || 60);
+    this.el.colDiameterInput.value = formatCm(col.diameterCm || 60);
+    this.el.colHeightInput.value = Number.isFinite(col.heightCm) && col.heightCm > 0 ? formatCm(col.heightCm) : '';
+    this.el.colAngleInput.value = String(Math.round(col.angleDeg || 0));
+    this.el.colNoteInput.value = col.note || '';
+    this.el.btnSaveColumn.textContent = '儲存變更';
+    this.el.colEditExtraActions.classList.remove('hidden');
+    this.renderColumnModalShapeUi();
+    this.el.columnModal.classList.remove('hidden');
+    if (this.pushBackGuard) this.pushBackGuard();
+  }
+
+  saveColumnModal() {
+    if (!this.columnModalCtx) return;
+    const isCircle = this.columnModalCtx.shape === 'circle';
+    const name = this.el.colNameInput.value.trim();
+    const w = parseFloat(this.el.colWidthInput.value) || 60;
+    const d = parseFloat(this.el.colDepthInput.value) || 60;
+    const dia = parseFloat(this.el.colDiameterInput.value) || 60;
+    const hRaw = parseFloat(this.el.colHeightInput.value);
+    const h = Number.isFinite(hRaw) && hRaw > 0 ? hRaw : null;
+    const ang = isCircle ? 0 : parseFloat(this.el.colAngleInput.value) || 0;
+    const note = this.el.colNoteInput.value.trim();
+
+    if (this.columnModalCtx.mode === 'edit' && this.columnModalCtx.columnId) {
+      this.store.updateColumn(this.columnModalCtx.columnId, {
+        shape: this.columnModalCtx.shape,
+        name: name || 'C1',
+        widthCm: w,
+        depthCm: d,
+        diameterCm: dia,
+        heightCm: h,
+        angleDeg: ang,
+        note
+      });
+      this.showToast('已更新獨立柱參數');
+    } else {
+      const created = this.store.addColumn({
+        shape: this.columnModalCtx.shape,
+        name,
+        x: this.columnModalCtx.x,
+        y: this.columnModalCtx.y,
+        widthCm: w,
+        depthCm: d,
+        diameterCm: dia,
+        heightCm: h,
+        angleDeg: ang,
+        note
+      });
+      if (created) this.showToast(`已放置「${created.name}」，可拖曳或點「📍 距牆」定位`);
+    }
+    this.el.columnModal.classList.add('hidden');
+  }
+
+  // ==================== 距牆精準定位彈窗 ====================
+
+  getAllWallRefsSortedForItem(item, isColumn) {
+    const p = this.store.project;
+    // 先取最近的兩面作為預設 A/B，其餘牆線依距離排序供輪換
+    const top2 = findNearestReferenceWallsForObject({ item, isColumn, project: p });
+    return top2;
+  }
+
+  openWallDistModal() {
+    const p = this.store.project;
+    const isColumn = Boolean(this.store.selectedColumnId);
+    const item = isColumn
+      ? (p.extensions.columns || []).find((c) => c.id === this.store.selectedColumnId)
+      : (p.extensions.furniture || []).find((f) => f.id === this.store.selectedFurnitureId);
+    if (!item) return;
+
+    const refs = findNearestReferenceWallsForObject({ item, isColumn, project: p });
+    if (refs.length === 0) {
+      this.showToast('畫布上尚無可作為參考基準的牆線');
+      return;
+    }
+
+    this.wallDistCtx = {
+      isColumn,
+      itemId: item.id,
+      refs,
+      swapOrder: false
+    };
+    this.renderWallDistModalFields(item);
+    this.el.wallDistModal.classList.remove('hidden');
+    if (this.pushBackGuard) this.pushBackGuard();
+  }
+
+  renderWallDistModalFields(item) {
+    if (!this.wallDistCtx || !this.wallDistCtx.refs.length) return;
+    const { refs, swapOrder, isColumn } = this.wallDistCtx;
+    const refA = swapOrder && refs.length > 1 ? refs[1] : refs[0];
+    const refB = refs.length > 1 ? (swapOrder ? refs[0] : refs[1]) : null;
+
+    this.el.wallDistModalTitle.textContent = `距牆定位：${item.name || (isColumn ? '獨立柱' : '家具')}`;
+    const fmtWallTitle = (r, idx) => {
+      const note = r.segment.note ? ` (${r.segment.note})` : '';
+      return `參考牆 ${idx}${note} · 長 ${formatCm(r.segLen)} cm`;
+    };
+    this.el.wallDistRefALabel.textContent = fmtWallTitle(refA, 1);
+    this.el.wallDistAInput.value = formatCm(Math.max(0, refA.netDistCm));
+
+    if (refB) {
+      this.el.wallDistBWrap.classList.remove('hidden');
+      this.el.wallDistRefBLabel.textContent = fmtWallTitle(refB, 2);
+      this.el.wallDistBInput.value = formatCm(Math.max(0, refB.netDistCm));
+      this.el.btnCycleWallRefs.classList.remove('hidden');
+    } else {
+      this.el.wallDistBWrap.classList.add('hidden');
+      this.el.wallDistBInput.value = '';
+      this.el.btnCycleWallRefs.classList.add('hidden');
+    }
+  }
+
+  cycleWallDistReferences() {
+    if (!this.wallDistCtx || this.wallDistCtx.refs.length < 2) return;
+    const p = this.store.project;
+    const { isColumn, itemId } = this.wallDistCtx;
+    const item = isColumn
+      ? (p.extensions.columns || []).find((c) => c.id === itemId)
+      : (p.extensions.furniture || []).find((f) => f.id === itemId);
+    if (!item) return;
+    this.wallDistCtx.swapOrder = !this.wallDistCtx.swapOrder;
+    this.renderWallDistModalFields(item);
+  }
+
+  applyWallDistModal() {
+    if (!this.wallDistCtx) return;
+    const p = this.store.project;
+    const { isColumn, itemId, refs, swapOrder } = this.wallDistCtx;
+    const item = isColumn
+      ? (p.extensions.columns || []).find((c) => c.id === itemId)
+      : (p.extensions.furniture || []).find((f) => f.id === itemId);
+    if (!item) return;
+
+    const refA = swapOrder && refs.length > 1 ? refs[1] : refs[0];
+    const refB = refs.length > 1 ? (swapOrder ? refs[0] : refs[1]) : null;
+    const distA = parseFloat(this.el.wallDistAInput.value);
+    if (!Number.isFinite(distA)) {
+      this.showToast('請輸入參考牆 1 的有效淨距數值');
+      return;
+    }
+
+    const rawB = this.el.wallDistBInput.value.trim();
+    const distB = refB && rawB !== '' ? parseFloat(rawB) : null;
+    if (refB && rawB !== '' && !Number.isFinite(distB)) {
+      this.showToast('參考牆 2 的淨距格式無效');
+      return;
+    }
+
+    const nextPos = computeObjectPosFromWallDistances({
+      item,
+      isColumn,
+      project: p,
+      refA,
+      distA,
+      refB: Number.isFinite(distB) ? refB : null,
+      distB
+    });
+
+    if (!nextPos) {
+      this.showToast('兩面參考牆幾乎平行，無法交叉定位，請留空參考牆 2 改用單牆定位');
+      return;
+    }
+
+    if (isColumn) {
+      this.store.updateColumn(item.id, { x: nextPos.x, y: nextPos.y });
+    } else {
+      this.store.updateFurniture(item.id, { x: nextPos.x, y: nextPos.y });
+    }
+    this.el.wallDistModal.classList.add('hidden');
+    this.showToast(`已精準定位（距牆 ${formatCm(distA)} cm${Number.isFinite(distB) ? ` / ${formatCm(distB)} cm` : ''}）`);
   }
 
   escapeHtml(str) {

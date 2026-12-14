@@ -1542,6 +1542,22 @@ export function computeProjectBounds(project) {
       maxY = Math.max(maxY, pt.y);
     }
   }
+  for (const col of (project.extensions && project.extensions.columns) || []) {
+    if (col.shape === 'circle') {
+      const r = Math.max(2, (Number(col.diameterCm) || 50) / 2);
+      minX = Math.min(minX, col.x - r);
+      minY = Math.min(minY, col.y - r);
+      maxX = Math.max(maxX, col.x + r);
+      maxY = Math.max(maxY, col.y + r);
+    } else {
+      for (const pt of getFurnitureCorners(col)) {
+        minX = Math.min(minX, pt.x);
+        minY = Math.min(minY, pt.y);
+        maxX = Math.max(maxX, pt.x);
+        maxY = Math.max(maxY, pt.y);
+      }
+    }
+  }
   for (const v of (project.extensions && project.extensions.voiceNotes) || []) {
     if (v && v.pin && Number.isFinite(v.pin.x) && Number.isFinite(v.pin.y)) {
       minX = Math.min(minX, v.pin.x);
@@ -2028,4 +2044,311 @@ export function findHitWallSideHandle(worldPt, project, segmentId, view, radiusP
   if (dL <= maxD && dL <= dR) return 'left';
   if (dR <= maxD) return 'right';
   return null;
+}
+
+// ==================== 獨立柱 (S-COL)、自動磁吸貼附與距牆淨距定位 ====================
+
+export function getColumnCorners(col) {
+  return getFurnitureCorners({
+    x: col.x,
+    y: col.y,
+    widthCm: col.widthCm || 50,
+    depthCm: col.depthCm || 50,
+    angleDeg: col.angleDeg || 0
+  });
+}
+
+export function findNearestColumn(worldPt, project, view, thresholdPx = 18) {
+  const list = (project.extensions && project.extensions.columns) || [];
+  if (list.length === 0) return null;
+  const maxWorldDist = thresholdPx / view.scale;
+  let best = null;
+  let bestDist = maxWorldDist;
+
+  for (let i = list.length - 1; i >= 0; i--) {
+    const col = list[i];
+    let dist;
+    if (col.shape === 'circle') {
+      const r = Math.max(2, (Number(col.diameterCm) || 50) / 2);
+      dist = Math.max(0, distance(worldPt, col) - r);
+    } else {
+      const rad = degToRad(Number(col.angleDeg) || 0);
+      const ux = Math.cos(rad);
+      const uy = Math.sin(rad);
+      const nx = -uy;
+      const ny = ux;
+      const dx = worldPt.x - col.x;
+      const dy = worldPt.y - col.y;
+      const lx = dx * ux + dy * uy;
+      const ly = dx * nx + dy * ny;
+      const hw = Math.max(2, Number(col.widthCm) || 50) / 2;
+      const hd = Math.max(2, Number(col.depthCm) || 50) / 2;
+      dist = Math.hypot(Math.max(0, Math.abs(lx) - hw), Math.max(0, Math.abs(ly) - hd));
+    }
+    if (dist <= bestDist) {
+      bestDist = dist;
+      best = col;
+    }
+  }
+  return best ? { column: best, dist: bestDist } : null;
+}
+
+// 計算家具或獨立柱在指定單位方向向量上的外緣投影半徑
+export function getObjectRadiusAlongDir(item, isColumn, dirX, dirY) {
+  if (isColumn && item.shape === 'circle') {
+    return Math.max(2, (Number(item.diameterCm) || 50) / 2);
+  }
+  const rad = degToRad(Number(item.angleDeg) || 0);
+  const ux = Math.cos(rad);
+  const uy = Math.sin(rad);
+  const nx = -uy;
+  const ny = ux;
+  const hw = Math.max(2, Number(item.widthCm) || 50) / 2;
+  const hd = Math.max(2, Number(item.depthCm) || 50) / 2;
+  return Math.abs(dirX * ux + dirY * uy) * hw + Math.abs(dirX * nx + dirY * ny) * hd;
+}
+
+// 量測物件外緣到指定牆段（扣除牆厚後之表面）的垂直淨距與幾何資訊
+export function measureObjectToWall({ item, isColumn, segment, nodeMap }) {
+  if (!item || !segment || segment.isBridge) return null;
+  const ep = getSegmentEndpoints(segment, nodeMap);
+  if (!ep) return null;
+  const len = distance(ep.p1, ep.p2);
+  if (len < 1e-6) return null;
+
+  const ux = (ep.p2.x - ep.p1.x) / len;
+  const uy = (ep.p2.y - ep.p1.y) / len;
+  const nx = -uy;
+  const ny = ux;
+
+  const range = getWallOffsetRange(segment.wall);
+  const dPos = range ? range.dPos : 0;
+  const dNeg = range ? range.dNeg : 0;
+  const midOff = (dPos + dNeg) / 2;
+
+  const dx = item.x - ep.p1.x;
+  const dy = item.y - ep.p1.y;
+  const sAlong = dx * ux + dy * uy;
+  const signedN = dx * nx + dy * ny;
+
+  const onLeftSide = signedN >= midOff;
+  const wallFaceOff = onLeftSide ? dPos : dNeg;
+  const inwardNormal = onLeftSide ? { x: nx, y: ny } : { x: -nx, y: -ny };
+  const faceSignedDist = onLeftSide ? signedN - dPos : dNeg - signedN;
+
+  const objRadius = getObjectRadiusAlongDir(item, isColumn, inwardNormal.x, inwardNormal.y);
+  const netDistCm = round1(faceSignedDist - objRadius);
+
+  const sClamped = Math.max(0, Math.min(len, sAlong));
+  const wallFaceAnchor = {
+    x: ep.p1.x + ux * sAlong + nx * wallFaceOff,
+    y: ep.p1.y + uy * sAlong + ny * wallFaceOff
+  };
+  const wallFacePt = {
+    x: ep.p1.x + ux * sClamped + nx * wallFaceOff,
+    y: ep.p1.y + uy * sClamped + ny * wallFaceOff
+  };
+  const objEdgePt = {
+    x: wallFacePt.x + inwardNormal.x * (faceSignedDist - objRadius),
+    y: wallFacePt.y + inwardNormal.y * (faceSignedDist - objRadius)
+  };
+
+  return {
+    segmentId: segment.id,
+    segment,
+    u: { x: ux, y: uy },
+    inwardNormal,
+    wallFaceAnchor,
+    wallFacePt,
+    objEdgePt,
+    objRadius,
+    netDistCm,
+    sAlong,
+    segLen: len,
+    withinSpan: sAlong >= -objRadius - 30 && sAlong <= len + objRadius + 30
+  };
+}
+
+// 尋找物件附近最合適的 1~2 面不平行參考牆（優先涵蓋投影範圍內之最近水平/垂直牆面）
+export function findNearestReferenceWallsForObject({ item, isColumn, project }) {
+  const nodeMap = getNodeMap(project);
+  const all = [];
+  for (const seg of project.segments || []) {
+    const m = measureObjectToWall({ item, isColumn, segment: seg, nodeMap });
+    if (!m) continue;
+    all.push(m);
+  }
+  if (all.length === 0) return [];
+
+  // 優先挑選投影落在牆段範圍內且距牆較近者
+  all.sort((a, b) => {
+    if (a.withinSpan !== b.withinSpan) return a.withinSpan ? -1 : 1;
+    return Math.abs(a.netDistCm) - Math.abs(b.netDistCm);
+  });
+
+  const primary = all[0];
+  let secondary = null;
+  for (let i = 1; i < all.length; i++) {
+    const cand = all[i];
+    const parallelDot = Math.abs(cand.u.x * primary.u.x + cand.u.y * primary.u.y);
+    if (parallelDot < 0.85) {
+      secondary = cand;
+      break;
+    }
+  }
+  if (!secondary && all.length > 1) {
+    secondary = all[1];
+  }
+
+  return secondary ? [primary, secondary] : [primary];
+}
+
+// 依指定的牆面淨距數值（單牆或兩面交叉牆）計算物件中心精準世界座標
+export function computeObjectPosFromWallDistances({ item, isColumn, project, refA, distA, refB = null, distB = null }) {
+  const nodeMap = getNodeMap(project);
+  const segA = refA ? (refA.segment || refA) : null;
+  const segB = refB ? (refB.segment || refB) : null;
+  const mA = segA ? measureObjectToWall({ item, isColumn, segment: segA, nodeMap }) : null;
+  const mB = segB ? measureObjectToWall({ item, isColumn, segment: segB, nodeMap }) : null;
+  if (!mA) return null;
+
+  const targetCenterDistA = Number(distA) + mA.objRadius;
+  const ptOnLineA = {
+    x: mA.wallFaceAnchor.x + mA.inwardNormal.x * targetCenterDistA,
+    y: mA.wallFaceAnchor.y + mA.inwardNormal.y * targetCenterDistA
+  };
+
+  if (mB && Number.isFinite(distB)) {
+    const parallelDot = Math.abs(mA.u.x * mB.u.x + mA.u.y * mB.u.y);
+    if (parallelDot < 0.96) {
+      const targetCenterDistB = Number(distB) + mB.objRadius;
+      const ptOnLineB = {
+        x: mB.wallFaceAnchor.x + mB.inwardNormal.x * targetCenterDistB,
+        y: mB.wallFaceAnchor.y + mB.inwardNormal.y * targetCenterDistB
+      };
+      const hit = intersectLines(ptOnLineA, mA.u, ptOnLineB, mB.u);
+      if (hit) {
+        return { x: round1(hit.x), y: round1(hit.y) };
+      }
+    }
+  }
+
+  // 單牆或平行牆情況：沿參考牆法線方向精準推至目標淨距
+  const curCenterDistA = mA.netDistCm + mA.objRadius;
+  const delta = targetCenterDistA - curCenterDistA;
+  return {
+    x: round1(item.x + mA.inwardNormal.x * delta),
+    y: round1(item.y + mA.inwardNormal.y * delta)
+  };
+}
+
+// 拖曳家具或獨立柱時的自動磁吸貼附（支援貼齊牆面內側，並可同時吸附交會兩牆或鄰近家具對齊）
+export function snapObjectToWallsAndNeighbors({
+  item,
+  isColumn,
+  project,
+  view,
+  thresholdPx = 12,
+  maxWorldCm = 8
+}) {
+  const tol = Math.min(maxWorldCm, thresholdPx / Math.max(0.05, view.scale));
+  const nodeMap = getNodeMap(project);
+  let x = item.x;
+  let y = item.y;
+  const guides = [];
+
+  const wallCands = [];
+  for (const seg of project.segments || []) {
+    const m = measureObjectToWall({ item: { ...item, x, y }, isColumn, segment: seg, nodeMap });
+    if (!m || !m.withinSpan) continue;
+    if (Math.abs(m.netDistCm) <= tol) {
+      wallCands.push(m);
+    }
+  }
+
+  wallCands.sort((a, b) => Math.abs(a.netDistCm) - Math.abs(b.netDistCm));
+  const snappedDirs = [];
+
+  for (const cand of wallCands) {
+    if (snappedDirs.length >= 2) break;
+    const dupDir = snappedDirs.some(
+      (d) => Math.abs(d.x * cand.inwardNormal.x + d.y * cand.inwardNormal.y) > 0.7
+    );
+    if (dupDir) continue;
+
+    // 重新量測即時位移後的淨距並貼齊至 0.0
+    const mNow = measureObjectToWall({ item: { ...item, x, y }, isColumn, segment: cand.segment, nodeMap });
+    if (!mNow || Math.abs(mNow.netDistCm) > tol) continue;
+
+    const shift = -mNow.netDistCm;
+    x += mNow.inwardNormal.x * shift;
+    y += mNow.inwardNormal.y * shift;
+    snappedDirs.push(mNow.inwardNormal);
+
+    const ep = getSegmentEndpoints(cand.segment, nodeMap);
+    if (ep) {
+      guides.push({ p1: ep.p1, p2: ep.p2, label: '貼齊牆面' });
+    }
+  }
+
+  // 若仍有未吸附軸向，嘗試與其他可見家具中心或邊緣對齊（限 0°/90° 正交投影）
+  if (snappedDirs.length < 2 && !isColumn) {
+    const rad = degToRad(Number(item.angleDeg) || 0);
+    const ux = Math.cos(rad);
+    const uy = Math.sin(rad);
+    const nx = -uy;
+    const ny = ux;
+    const hw = Math.max(2, Number(item.widthCm) || 50) / 2;
+    const hd = Math.max(2, Number(item.depthCm) || 40) / 2;
+    const itemHalfX = Math.abs(ux) * hw + Math.abs(nx) * hd;
+    const itemHalfY = Math.abs(uy) * hw + Math.abs(ny) * hd;
+
+    let snappedX = snappedDirs.some((d) => Math.abs(d.x) > 0.7);
+    let snappedY = snappedDirs.some((d) => Math.abs(d.y) > 0.7);
+
+    for (const other of (project.extensions && project.extensions.furniture) || []) {
+      if (other.id === item.id) continue;
+      const oRad = degToRad(Number(other.angleDeg) || 0);
+      const oHw = Math.max(2, Number(other.widthCm) || 50) / 2;
+      const oHd = Math.max(2, Number(other.depthCm) || 40) / 2;
+      const oHalfX = Math.abs(Math.cos(oRad)) * oHw + Math.abs(Math.sin(oRad)) * oHd;
+      const oHalfY = Math.abs(Math.sin(oRad)) * oHw + Math.abs(Math.cos(oRad)) * oHd;
+
+      if (!snappedX) {
+        const edgePairsX = [
+          [x + itemHalfX, other.x - oHalfX],
+          [x - itemHalfX, other.x + oHalfX],
+          [x - itemHalfX, other.x - oHalfX],
+          [x + itemHalfX, other.x + oHalfX]
+        ];
+        for (const [myE, othE] of edgePairsX) {
+          if (Math.abs(othE - myE) <= tol) {
+            x += othE - myE;
+            snappedX = true;
+            guides.push({ p1: { x: othE, y: Math.min(y, other.y) - 40 }, p2: { x: othE, y: Math.max(y, other.y) + 40 }, label: '對齊家具' });
+            break;
+          }
+        }
+      }
+      if (!snappedY) {
+        const edgePairsY = [
+          [y + itemHalfY, other.y - oHalfY],
+          [y - itemHalfY, other.y + oHalfY],
+          [y - itemHalfY, other.y - oHalfY],
+          [y + itemHalfY, other.y + oHalfY]
+        ];
+        for (const [myE, othE] of edgePairsY) {
+          if (Math.abs(othE - myE) <= tol) {
+            y += othE - myE;
+            snappedY = true;
+            guides.push({ p1: { x: Math.min(x, other.x) - 40, y: othE }, p2: { x: Math.max(x, other.x) + 40, y: othE }, label: '對齊家具' });
+            break;
+          }
+        }
+      }
+      if (snappedX && snappedY) break;
+    }
+  }
+
+  return { x: round1(x), y: round1(y), guides };
 }

@@ -49,10 +49,17 @@
         <button id="btnOpenVoiceList" class="hud-btn hidden" type="button" title="開啟現場錄音記事清單">記事 0</button>
       </div>
 
-      <!-- 家具 / 外露梁模式切換浮動列（僅於物件模式下顯示） -->
-      <div id="objectSubBar" class="submode-bar hidden">
-        <button id="btnSubFurniture" class="submode-pill active" type="button">家具配置</button>
-        <button id="btnSubBeam" class="submode-pill" type="button">外露梁</button>
+      <!-- 底部「結構 ▴」展開列（天花落差 / 獨立柱 / 外露梁） -->
+      <div id="structureSubBar" class="submode-bar submode-bar-bottom hidden">
+        <button id="btnSubCeiling" class="submode-pill" type="button">⬜ 天花落差</button>
+        <button id="btnSubColumn" class="submode-pill" type="button">🏛️ 獨立柱</button>
+        <button id="btnSubBeam" class="submode-pill active" type="button">═ 外露梁</button>
+      </div>
+
+      <!-- 底部「檢核表」展開選單（新增十字/對角線 + 開啟清單總表） -->
+      <div id="checkMenuPanel" class="popover-panel check-menu-panel hidden">
+        <button id="btnMenuAddCheck" class="popover-menu-btn accent-menu-btn" type="button">✛ 新增十字 / 對角線</button>
+        <button id="btnMenuOpenList" class="popover-menu-btn" type="button">☰ 開啟清單總表</button>
       </div>
 
       <!-- 底部「參數 & 6 圖層」收合展開面板（大拇指點左下角即可彈出） -->
@@ -68,7 +75,7 @@
           <button id="btnDisconnect" class="hud-btn hidden" type="button" title="斷開與上一段的連續起點">斷開起點</button>
         </div>
         <div class="drawer-divider">
-          <span id="layerDrawerCount" class="drawer-title">圖層開關 (6/6)</span>
+          <span id="layerDrawerCount" class="drawer-title">圖層開關 (7/7)</span>
           <div class="drawer-layer-actions">
             <button id="btnLayerWallsOnly" class="mini-btn" type="button">純牆面</button>
             <button id="btnLayerShowAll" class="mini-btn accent" type="button">全開</button>
@@ -83,6 +90,9 @@
           </button>
           <button class="layer-toggle-chip active" type="button" data-layer="ceilings">
             <span>⬜ 天花落差</span><span class="layer-chip-mark">✓</span>
+          </button>
+          <button class="layer-toggle-chip active" type="button" data-layer="columns">
+            <span>🏛️ 獨立柱</span><span class="layer-chip-mark">✓</span>
           </button>
           <button class="layer-toggle-chip active" type="button" data-layer="movableFurniture">
             <span>🛋️ 活動家具</span><span class="layer-chip-mark">✓</span>
@@ -114,9 +124,10 @@
             <button id="btnQuickCloseSel1" class="quick-chip-btn muted" type="button" aria-label="取消選取">✕</button>
           </div>
 
-          <!-- 選取家具：移動提示 / 旋轉 / 鏡射 / 複製 / 編輯 -->
+          <!-- 選取家具／獨立柱：移動(主) / 距牆定位(次) / 旋轉 / 鏡射 / 複製 / 編輯 -->
           <div id="furnQuickActions" class="quick-group hidden">
-            <button id="btnQuickMoveFurn" class="quick-chip-btn" type="button" title="按住家具可直接拖曳移動">✥ 移動</button>
+            <button id="btnQuickMoveFurn" class="quick-chip-btn" type="button" title="按住物件可直接拖曳移動（含牆邊自動磁吸）">✥ 移動</button>
+            <button id="btnQuickWallDist" class="quick-chip-btn" type="button" title="輸入與牆面的實測淨距定位">📍 距牆</button>
             <button id="btnQuickRotFurn" class="quick-chip-btn" type="button">↻ 45°</button>
             <button id="btnQuickMirrorFurn" class="quick-chip-btn" type="button">⇄ 鏡射</button>
             <button id="btnQuickDupFurn" class="quick-chip-btn" type="button">⧉ 複製</button>
@@ -140,25 +151,25 @@
       </div>
     </main>
 
-    <!-- 底部極簡 4 顆浮動主操作列（空白處已支援單指平移，無需獨立平移鍵） -->
+    <!-- 底部極簡 4 顆浮動主操作列（畫牆線 | 家具 | 結構 | 檢核表） -->
     <nav class="bottom-bar four-col">
       <button id="modeDraw" class="nav-btn active" type="button">
         <span class="nav-icon">╱</span>
         <span class="nav-label">畫牆線</span>
       </button>
-      <button id="modeCheck" class="nav-btn" type="button">
-        <span class="nav-icon">✛</span>
-        <span class="nav-label">十字檢核</span>
-        <span id="checkCountBadge" class="badge hidden">0</span>
+      <button id="modeFurniture" class="nav-btn" type="button">
+        <span class="nav-icon">🛋️</span>
+        <span class="nav-label">家具</span>
       </button>
-      <button id="modeBeam" class="nav-btn" type="button">
-        <span class="nav-icon">⊞</span>
-        <span class="nav-label">物件</span>
+      <button id="modeStructure" class="nav-btn" type="button">
+        <span class="nav-icon">🏛️</span>
+        <span class="nav-label">結構 ▴</span>
         <span id="beamCountBadge" class="badge beam-badge hidden">0</span>
       </button>
       <button id="btnCheckList" class="nav-btn" type="button">
         <span class="nav-icon">☰</span>
-        <span class="nav-label">清單</span>
+        <span class="nav-label">檢核表</span>
+        <span id="checkCountBadge" class="badge hidden">0</span>
       </button>
     </nav>
   </div>
@@ -748,7 +759,7 @@
 
       <div class="segmented-control three-col" id="listDrawerTabGroup">
         <button class="seg-btn active" type="button" data-tab="checks">檢核線</button>
-        <button class="seg-btn" type="button" data-tab="furniture">家具 / 櫃</button>
+        <button class="seg-btn" type="button" data-tab="furniture">家具 / 柱</button>
         <button class="seg-btn" type="button" data-tab="voice">🎙️ 錄音</button>
       </div>
 
@@ -784,6 +795,111 @@
 
       <div class="section-divider">已儲存的空間</div>
       <div id="projectListContainer" class="item-list"></div>
+    </div>
+  </div>
+
+  <!-- 獨立柱（S-COL 方柱／圓柱）建立與編輯彈窗 -->
+  <div id="columnModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="sheet-card">
+      <div class="sheet-header">
+        <div>
+          <h2 id="columnModalTitle" class="sheet-title">獨立結構柱 (S-COL)</h2>
+          <p class="sheet-subtitle">建立後可拖曳自動貼牆磁吸，或用「📍 距牆」輸入雙牆淨距</p>
+        </div>
+        <button id="btnCloseColumnModal" class="text-btn" type="button">關閉</button>
+      </div>
+
+      <div class="option-box">
+        <div class="segmented-control" id="columnShapeGroup">
+          <button class="seg-btn active" type="button" data-shape="rect">⬛ 方柱 (Rectangular)</button>
+          <button class="seg-btn" type="button" data-shape="circle">⚪ 圓柱 (Circular)</button>
+        </div>
+
+        <label class="field-label">
+          <span>柱編號 / 名稱</span>
+          <input id="colNameInput" class="text-input" type="text" placeholder="例：C1" />
+        </label>
+
+        <div id="colRectFields" class="two-col-inputs">
+          <label class="field-label">
+            <span>寬度 W (cm)</span>
+            <input id="colWidthInput" class="text-input" type="number" step="0.1" min="5" placeholder="60" />
+          </label>
+          <label class="field-label">
+            <span>深度 D (cm)</span>
+            <input id="colDepthInput" class="text-input" type="number" step="0.1" min="5" placeholder="60" />
+          </label>
+        </div>
+
+        <div id="colCircleFields" class="hidden">
+          <label class="field-label">
+            <span>直徑 Ø (cm)</span>
+            <input id="colDiameterInput" class="text-input" type="number" step="0.1" min="5" placeholder="60" />
+          </label>
+        </div>
+
+        <div class="two-col-inputs">
+          <label class="field-label">
+            <span>柱高 H (選填 cm)</span>
+            <input id="colHeightInput" class="text-input" type="number" step="0.1" min="0" placeholder="可留空" />
+          </label>
+          <label id="colAngleLabel" class="field-label">
+            <span>角度 (°)</span>
+            <input id="colAngleInput" class="text-input" type="number" step="15" placeholder="0" />
+          </label>
+        </div>
+
+        <label class="field-label">
+          <span>備註（選填，如：結構柱含包管）</span>
+          <input id="colNoteInput" class="text-input" type="text" placeholder="可留空" />
+        </label>
+      </div>
+
+      <div class="wall-modal-actions">
+        <button id="btnSaveColumn" class="primary-full-btn" type="button">確定放置獨立柱</button>
+        <div id="colEditExtraActions" class="two-col-inputs hidden">
+          <button id="btnDuplicateColumn" class="secondary-full-btn" type="button">複製一份</button>
+          <button id="btnDeleteColumn" class="secondary-full-btn danger-text" type="button">刪除獨立柱</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 距牆精準定位彈窗（支援單牆沿法向移動，或兩面相交牆聯立定位） -->
+  <div id="wallDistModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="sheet-card">
+      <div class="sheet-header">
+        <div>
+          <h2 id="wallDistModalTitle" class="sheet-title">距牆淨距精準定位</h2>
+          <p class="sheet-subtitle">輸入「牆內面 → 物件外緣」的實測淨距（0 = 緊貼牆面）</p>
+        </div>
+        <button id="btnCloseWallDistModal" class="text-btn" type="button">關閉</button>
+      </div>
+
+      <div class="option-box">
+        <div class="wall-inline-head">
+          <span id="wallDistRefALabel" class="option-label">參考牆 1</span>
+          <button id="btnCycleWallRefs" class="side-chip" type="button">⇄ 換選參考牆</button>
+        </div>
+        <label class="field-label">
+          <span>距參考牆 1 淨距 (cm)</span>
+          <input id="wallDistAInput" class="text-input" type="number" step="0.1" placeholder="例如 300" />
+        </label>
+
+        <div id="wallDistBWrap">
+          <div class="wall-inline-head">
+            <span id="wallDistRefBLabel" class="option-label">參考牆 2（選填或留空單牆推算）</span>
+          </div>
+          <label class="field-label">
+            <span>距參考牆 2 淨距 (cm)</span>
+            <input id="wallDistBInput" class="text-input" type="number" step="0.1" placeholder="留空則僅依牆 1 垂直方向移動" />
+          </label>
+        </div>
+      </div>
+
+      <div class="wall-modal-actions">
+        <button id="btnApplyWallDist" class="primary-full-btn" type="button">✓ 套用位置</button>
+      </div>
     </div>
   </div>
 

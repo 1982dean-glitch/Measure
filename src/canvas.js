@@ -28,6 +28,10 @@ import {
   computeOpeningGeometries,
   computeBeamGeometries,
   getFurnitureCorners,
+  getColumnCorners,
+  findNearestColumn,
+  snapObjectToWallsAndNeighbors,
+  findNearestReferenceWallsForObject,
   computeProjectBounds,
   chooseGridStepCm
 } from './geometry.js';
@@ -56,10 +60,12 @@ export class MeasureCanvas {
       checks: true,
       beams: true,
       ceilings: true,
+      columns: true,
       movableFurniture: true,
       fixedFurniture: true,
       voicePins: true
     };
+    this.dragSnapGuides = [];
 
     this.width = 0;
     this.height = 0;
@@ -427,48 +433,124 @@ export class MeasureCanvas {
     }
 
     if (this.mode === 'check' || this.mode === 'beam') {
-      const startSnap = snapCheckEndpoint(worldPt, project, this.view, null, 0);
-      this.dragState = {
-        kind: this.mode,
-        pointerId: e.pointerId,
-        pointerType: e.pointerType,
-        downScreen: pt,
-        currentScreen: pt,
-        moved: false,
-        startSnap,
-        endSnap: startSnap,
-        previewLengthCm: 0
-      };
-      this.render();
-      return;
-    }
-
-    if (this.mode === 'furniture') {
-      const hitFurn = findNearestFurniture(worldPt, project, this.view, 18, (f) => this.isFurnitureVisible(f));
-      if (hitFurn) {
+      // 統一單手手勢：按在端點或牆線上立即起筆；空白處滑動＝平移，長按 0.3s＝自由起筆
+      const nearNode = findNearestNode(worldPt, project, this.view, 30);
+      const nearSeg = nearNode ? null : findNearestSegment(worldPt, project, this.view, 24);
+      if (nearNode || nearSeg) {
+        const startSnap = snapCheckEndpoint(worldPt, project, this.view, null, 0);
         this.dragState = {
-          kind: 'drag-furniture',
-          pointerId: e.pointerId,
-          downScreen: pt,
-          moved: false,
-          furnitureId: hitFurn.furniture.id,
-          startX: hitFurn.furniture.x,
-          startY: hitFurn.furniture.y,
-          grabWorld: worldPt,
-          historyPushed: false
-        };
-      } else {
-        this.dragState = {
-          kind: 'place-furniture',
+          kind: this.mode,
           pointerId: e.pointerId,
           pointerType: e.pointerType,
           downScreen: pt,
+          currentScreen: pt,
           moved: false,
-          startWorld: worldPt,
-          rect: { x: worldPt.x, y: worldPt.y, widthCm: 0, depthCm: 0 }
+          startSnap,
+          endSnap: startSnap,
+          previewLengthCm: 0
         };
+        this.render();
+        return;
       }
-      this.render();
+
+      const targetMode = this.mode;
+      const pendingState = {
+        kind: 'draw-pending',
+        pendingMode: targetMode,
+        pointerId: e.pointerId,
+        pointerType: e.pointerType,
+        downScreen: pt,
+        startScreen: pt,
+        lastScreen: pt,
+        currentScreen: pt,
+        worldPt,
+        moved: false
+      };
+      this.dragState = pendingState;
+      this.clearLongPressTimer();
+      this.longPressTimer = setTimeout(() => {
+        this.longPressTimer = null;
+        if (this.dragState !== pendingState || pendingState.moved) return;
+        try {
+          if (navigator && typeof navigator.vibrate === 'function') navigator.vibrate(18);
+        } catch (_) {}
+        const startSnap = snapCheckEndpoint(pendingState.worldPt, project, this.view, null, 0);
+        this.dragState = {
+          kind: targetMode,
+          pointerId: pendingState.pointerId,
+          pointerType: pendingState.pointerType,
+          downScreen: pendingState.downScreen,
+          currentScreen: pendingState.currentScreen,
+          moved: false,
+          longPressed: true,
+          startSnap,
+          endSnap: startSnap,
+          previewLengthCm: 0
+        };
+        this.render();
+      }, LONG_PRESS_DRAW_MS);
+      return;
+    }
+
+    // 在任何互動模式下（排除 pan/voice_pin），若點中「已選取的家具或獨立柱」皆可直接拖曳移動
+    if (this.store.selectedFurnitureId) {
+      const selFurn = ((project.extensions && project.extensions.furniture) || []).find(
+        (f) => f.id === this.store.selectedFurnitureId
+      );
+      if (selFurn && this.isFurnitureVisible(selFurn)) {
+        const hitFurn = findNearestFurniture(worldPt, project, this.view, 22, (f) => f.id === selFurn.id);
+        if (hitFurn) {
+          this.dragState = {
+            kind: 'drag-furniture',
+            pointerId: e.pointerId,
+            downScreen: pt,
+            moved: false,
+            furnitureId: selFurn.id,
+            startX: selFurn.x,
+            startY: selFurn.y,
+            grabWorld: worldPt,
+            historyPushed: false
+          };
+          this.render();
+          return;
+        }
+      }
+    }
+
+    if (this.store.selectedColumnId && this.layerVisibility.columns) {
+      const selCol = ((project.extensions && project.extensions.columns) || []).find(
+        (c) => c.id === this.store.selectedColumnId
+      );
+      if (selCol) {
+        const hitCol = findNearestColumn(worldPt, project, this.view, 22, (c) => c.id === selCol.id);
+        if (hitCol) {
+          this.dragState = {
+            kind: 'drag-column',
+            pointerId: e.pointerId,
+            downScreen: pt,
+            moved: false,
+            columnId: selCol.id,
+            startX: selCol.x,
+            startY: selCol.y,
+            grabWorld: worldPt,
+            historyPushed: false
+          };
+          this.render();
+          return;
+        }
+      }
+    }
+
+    if (this.mode === 'furniture' || this.mode === 'column') {
+      // 統一單手手勢：空白或未選取物件上滑動＝單指平移；點一下交由 handleTap 選取／編輯／放置
+      this.dragState = {
+        kind: 'pan',
+        pointerId: e.pointerId,
+        downScreen: pt,
+        startScreen: pt,
+        lastScreen: pt,
+        moved: false
+      };
       return;
     }
 
@@ -484,20 +566,62 @@ export class MeasureCanvas {
     }
 
     if (this.mode === 'ceiling_zone') {
-      const startSnap = snapCheckEndpoint(worldPt, project, this.view, null, 0);
-      this.dragState = {
-        kind: 'ceiling_zone',
+      const nearNode = findNearestNode(worldPt, project, this.view, 30);
+      const nearSeg = nearNode ? null : findNearestSegment(worldPt, project, this.view, 24);
+      if (nearNode || nearSeg) {
+        const startSnap = snapCheckEndpoint(worldPt, project, this.view, null, 0);
+        this.dragState = {
+          kind: 'ceiling_zone',
+          pointerId: e.pointerId,
+          pointerType: e.pointerType,
+          downScreen: pt,
+          currentScreen: pt,
+          moved: false,
+          startWorld: startSnap.anchor,
+          endWorld: startSnap.anchor,
+          rect: { x: startSnap.anchor.x, y: startSnap.anchor.y, widthCm: 0, depthCm: 0 },
+          endLabel: startSnap.label
+        };
+        this.render();
+        return;
+      }
+
+      const pendingState = {
+        kind: 'draw-pending',
+        pendingMode: 'ceiling_zone',
         pointerId: e.pointerId,
         pointerType: e.pointerType,
         downScreen: pt,
+        startScreen: pt,
+        lastScreen: pt,
         currentScreen: pt,
-        moved: false,
-        startWorld: startSnap.anchor,
-        endWorld: startSnap.anchor,
-        rect: { x: startSnap.anchor.x, y: startSnap.anchor.y, widthCm: 0, depthCm: 0 },
-        endLabel: startSnap.label
+        worldPt,
+        moved: false
       };
-      this.render();
+      this.dragState = pendingState;
+      this.clearLongPressTimer();
+      this.longPressTimer = setTimeout(() => {
+        this.longPressTimer = null;
+        if (this.dragState !== pendingState || pendingState.moved) return;
+        try {
+          if (navigator && typeof navigator.vibrate === 'function') navigator.vibrate(18);
+        } catch (_) {}
+        const startSnap = snapCheckEndpoint(pendingState.worldPt, project, this.view, null, 0);
+        this.dragState = {
+          kind: 'ceiling_zone',
+          pointerId: pendingState.pointerId,
+          pointerType: pendingState.pointerType,
+          downScreen: pendingState.downScreen,
+          currentScreen: pendingState.currentScreen,
+          moved: false,
+          longPressed: true,
+          startWorld: startSnap.anchor,
+          endWorld: startSnap.anchor,
+          rect: { x: startSnap.anchor.x, y: startSnap.anchor.y, widthCm: 0, depthCm: 0 },
+          endLabel: startSnap.label
+        };
+        this.render();
+      }, LONG_PRESS_DRAW_MS);
     }
   }
 
@@ -592,9 +716,69 @@ export class MeasureCanvas {
         const curWorld = screenToWorld(pt, this.view);
         const dx = curWorld.x - this.dragState.grabWorld.x;
         const dy = curWorld.y - this.dragState.grabWorld.y;
+        const item = ((this.store.project.extensions && this.store.project.extensions.furniture) || []).find(
+          (f) => f.id === this.dragState.furnitureId
+        );
+        const rawX = this.dragState.startX + dx;
+        const rawY = this.dragState.startY + dy;
+        let nextX = rawX;
+        let nextY = rawY;
+        if (item) {
+          const snapped = snapObjectToWallsAndNeighbors({
+            item: { ...item, x: rawX, y: rawY },
+            isColumn: false,
+            project: this.store.project,
+            view: this.view,
+            thresholdPx: 12,
+            maxWorldCm: 8
+          });
+          nextX = snapped.x;
+          nextY = snapped.y;
+          this.dragSnapGuides = snapped.guides || [];
+        }
         this.store.updateFurniture(
           this.dragState.furnitureId,
-          { x: this.dragState.startX + dx, y: this.dragState.startY + dy },
+          { x: nextX, y: nextY },
+          { recordHistory: false }
+        );
+        this.render();
+      }
+      return;
+    }
+
+    if (this.dragState.kind === 'drag-column') {
+      if (dragDistPx > 8) this.dragState.moved = true;
+      if (this.dragState.moved) {
+        if (!this.dragState.historyPushed) {
+          this.store.pushHistory();
+          this.dragState.historyPushed = true;
+        }
+        const curWorld = screenToWorld(pt, this.view);
+        const dx = curWorld.x - this.dragState.grabWorld.x;
+        const dy = curWorld.y - this.dragState.grabWorld.y;
+        const item = ((this.store.project.extensions && this.store.project.extensions.columns) || []).find(
+          (c) => c.id === this.dragState.columnId
+        );
+        const rawX = this.dragState.startX + dx;
+        const rawY = this.dragState.startY + dy;
+        let nextX = rawX;
+        let nextY = rawY;
+        if (item) {
+          const snapped = snapObjectToWallsAndNeighbors({
+            item: { ...item, x: rawX, y: rawY },
+            isColumn: true,
+            project: this.store.project,
+            view: this.view,
+            thresholdPx: 12,
+            maxWorldCm: 8
+          });
+          nextX = snapped.x;
+          nextY = snapped.y;
+          this.dragSnapGuides = snapped.guides || [];
+        }
+        this.store.updateColumn(
+          this.dragState.columnId,
+          { x: nextX, y: nextY },
           { recordHistory: false }
         );
         this.render();
@@ -733,6 +917,7 @@ export class MeasureCanvas {
     if (!this.dragState || this.dragState.pointerId !== e.pointerId) return;
     this.clearLongPressTimer();
     this.stopEdgePan();
+    this.dragSnapGuides = [];
     const state = this.dragState;
     this.dragState = null;
 
@@ -749,7 +934,7 @@ export class MeasureCanvas {
     }
 
     // 空白處長按起筆後未拖曳即放手：單純取消該次起筆，不誤觸開窗
-    if (state.kind === 'draw' && state.longPressed && !state.moved) {
+    if (state.longPressed && !state.moved) {
       this.render();
       return;
     }
@@ -813,6 +998,7 @@ export class MeasureCanvas {
     if (this.dragState && this.dragState.pointerId === e.pointerId) {
       this.clearLongPressTimer();
       this.stopEdgePan();
+      this.dragSnapGuides = [];
       this.dragState = null;
     }
     this.render();
@@ -920,7 +1106,7 @@ export class MeasureCanvas {
       return true;
     }
 
-    // 8. 檢查是否點到可見的簡易家具／固定櫃：首次輕點選取（可拖移/旋轉/鏡射/複製），再點一次開編輯視窗
+    // 8. 檢查是否點到可見的簡易家具／固定櫃：首次輕點選取（可拖移/距牆/旋轉/鏡射/複製），再點一次開編輯視窗
     const hitFurn = findNearestFurniture(worldPt, project, this.view, 18, (f) => this.isFurnitureVisible(f));
     if (hitFurn) {
       const isAlreadySel = this.store.selectedFurnitureId === hitFurn.furniture.id;
@@ -932,6 +1118,22 @@ export class MeasureCanvas {
         this.store.selectFurniture(hitFurn.furniture.id);
       }
       return true;
+    }
+
+    // 8b. 檢查是否點到獨立柱（S-COL）：首次輕點選取，再點一次開編輯視窗
+    if (this.layerVisibility.columns) {
+      const hitCol = findNearestColumn(worldPt, project, this.view, 18);
+      if (hitCol) {
+        const isAlreadySel = this.store.selectedColumnId === hitCol.column.id;
+        if (isAlreadySel) {
+          if (this.cb && this.cb.onSelectColumn) {
+            this.cb.onSelectColumn(hitCol.column);
+          }
+        } else {
+          this.store.selectColumn(hitCol.column.id);
+        }
+        return true;
+      }
     }
 
     // 9. 檢查是否點到局部天花／樓板高低差矩形區
@@ -947,10 +1149,26 @@ export class MeasureCanvas {
       }
     }
 
-    // 10. 家具模式點空白處：直接開啟放置彈窗定位於該點
-    if (this.mode === 'furniture') {
+    // 10. 家具／獨立柱模式點空白處：若原本有選取先取消選取，否則開啟放置彈窗定位於該點
+    const hadAnySelection = Boolean(
+      this.store.selectedSegmentId ||
+      this.store.selectedCheckLineId ||
+      this.store.selectedBeamId ||
+      this.store.selectedCeilingZoneId ||
+      this.store.selectedFurnitureId ||
+      this.store.selectedColumnId ||
+      this.store.selectedVoiceNoteId ||
+      this.store.selectedOpening
+    );
+    if (this.mode === 'furniture' && !hadAnySelection) {
       if (this.cb && this.cb.onPlaceFurnitureAt) {
         this.cb.onPlaceFurnitureAt(worldPt);
+      }
+      return true;
+    }
+    if (this.mode === 'column' && !hadAnySelection) {
+      if (this.cb && this.cb.onPlaceColumnAt) {
+        this.cb.onPlaceColumnAt(worldPt);
       }
       return true;
     }
@@ -999,6 +1217,15 @@ export class MeasureCanvas {
       if (!this.isFurnitureVisible(f)) continue;
       const isSelected = f.id === this.store.selectedFurnitureId;
       this.drawFurnitureItem(ctx, f, isSelected);
+    }
+
+    // 3d. 繪製獨立柱（S-COL 方柱／圓柱）
+    if (this.layerVisibility.columns) {
+      const columnList = (project.extensions && project.extensions.columns) || [];
+      for (const col of columnList) {
+        const isSelected = col.id === this.store.selectedColumnId;
+        this.drawColumnItem(ctx, col, isSelected);
+      }
     }
 
     // 4. 繪製牆厚雙線體（含相鄰轉角自動斜接）
@@ -1127,12 +1354,20 @@ export class MeasureCanvas {
       }
     }
 
+    // 6c. 選取家具／獨立柱時，顯示距牆淨距綠色虛線參考標註＋磁吸對齊線
+    if (this.store.selectedFurnitureId || this.store.selectedColumnId) {
+      this.drawSelectedObjectWallGuides(ctx, project);
+    }
+
     // 7. 繪製拖曳預覽與手勢視覺回饋
     if (this.dragState) {
       if (this.dragState.kind === 'one-finger-zoom') {
         this.drawOneFingerZoomOverlay(ctx, this.dragState);
-      } else if (this.dragState.kind === 'draw' && this.dragState.longPressed && !this.dragState.moved) {
-        const sp = worldToScreen(this.dragState.startWorld, this.view);
+      } else if (this.dragState.longPressed && !this.dragState.moved) {
+        const sp = worldToScreen(
+          this.dragState.startWorld || (this.dragState.startSnap && this.dragState.startSnap.anchor) || { x: 0, y: 0 },
+          this.view
+        );
         ctx.save();
         ctx.beginPath();
         ctx.arc(sp.x, sp.y, 18, 0, Math.PI * 2);
@@ -1141,7 +1376,7 @@ export class MeasureCanvas {
         ctx.lineWidth = 2.2;
         ctx.strokeStyle = '#fbbf24';
         ctx.stroke();
-        this.drawFloatingTag(ctx, sp.x, sp.y - 34, '新起點已就緒 · 滑動拉出牆線', '#fbbf24');
+        this.drawFloatingTag(ctx, sp.x, sp.y - 34, '新起點已就緒 · 滑動拉出線段', '#fbbf24');
         ctx.restore();
       } else if (this.dragState.moved) {
         if (this.dragState.kind === 'draw') {
@@ -1835,6 +2070,159 @@ export class MeasureCanvas {
 
     this.drawFloatingTag(ctx, center.x, center.y - 20, `${formatCm(r.widthCm)} × ${formatCm(r.depthCm)} cm`, '#34d399');
     ctx.restore();
+  }
+
+  drawColumnItem(ctx, col, isSelected) {
+    const isCircle = col.shape === 'circle';
+    const center = worldToScreen({ x: col.x, y: col.y }, this.view);
+    const strokeColor = isSelected ? '#38bdf8' : '#fb923c';
+    const fillColor = isSelected ? 'rgba(56, 189, 248, 0.26)' : 'rgba(251, 146, 60, 0.2)';
+
+    ctx.save();
+    let labelAngle = 0;
+    let maxSpanPx = 0;
+    const hPart = Number.isFinite(col.heightCm) && col.heightCm > 0 ? ` H${formatCm(col.heightCm)}` : '';
+    let label = '';
+
+    if (isCircle) {
+      const dia = Number(col.diameterCm) || 60;
+      const rPx = (dia / 2) * this.view.scale;
+      maxSpanPx = rPx * 2;
+      label = `${col.name || '柱'} Ø${formatCm(dia)}${hPart}`;
+
+      ctx.beginPath();
+      ctx.arc(center.x, center.y, Math.max(3, rPx), 0, Math.PI * 2);
+      ctx.fillStyle = fillColor;
+      ctx.fill();
+      ctx.lineWidth = isSelected ? 2.6 : 1.9;
+      ctx.strokeStyle = strokeColor;
+      ctx.stroke();
+
+      // 圓柱十字中心線
+      ctx.beginPath();
+      ctx.moveTo(center.x - rPx, center.y);
+      ctx.lineTo(center.x + rPx, center.y);
+      ctx.moveTo(center.x, center.y - rPx);
+      ctx.lineTo(center.x, center.y + rPx);
+      ctx.lineWidth = 1.1;
+      ctx.strokeStyle = isSelected ? 'rgba(56, 189, 248, 0.65)' : 'rgba(251, 146, 60, 0.65)';
+      ctx.stroke();
+    } else {
+      const corners = getColumnCorners(col).map((pt) => worldToScreen(pt, this.view));
+      const wPx = Math.hypot(corners[1].x - corners[0].x, corners[1].y - corners[0].y);
+      const dPx = Math.hypot(corners[3].x - corners[0].x, corners[3].y - corners[0].y);
+      maxSpanPx = Math.max(wPx, dPx);
+      label = `${col.name || '柱'} ${formatCm(col.widthCm)}×${formatCm(col.depthCm)}${hPart}`;
+
+      ctx.beginPath();
+      ctx.moveTo(corners[0].x, corners[0].y);
+      ctx.lineTo(corners[1].x, corners[1].y);
+      ctx.lineTo(corners[2].x, corners[2].y);
+      ctx.lineTo(corners[3].x, corners[3].y);
+      ctx.closePath();
+      ctx.fillStyle = fillColor;
+      ctx.fill();
+      ctx.lineWidth = isSelected ? 2.6 : 1.9;
+      ctx.strokeStyle = strokeColor;
+      ctx.stroke();
+
+      // 方柱 X 交叉線（S-COL 結構柱慣例）
+      ctx.beginPath();
+      ctx.moveTo(corners[0].x, corners[0].y);
+      ctx.lineTo(corners[2].x, corners[2].y);
+      ctx.moveTo(corners[1].x, corners[1].y);
+      ctx.lineTo(corners[3].x, corners[3].y);
+      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = isSelected ? 'rgba(56, 189, 248, 0.65)' : 'rgba(251, 146, 60, 0.65)';
+      ctx.stroke();
+
+      const pStart = corners[0];
+      const pEnd = wPx >= dPx ? corners[1] : corners[3];
+      labelAngle = Math.atan2(pEnd.y - pStart.y, pEnd.x - pStart.x);
+      if (labelAngle > Math.PI / 2 || labelAngle <= -Math.PI / 2) labelAngle += Math.PI;
+    }
+
+    if (maxSpanPx >= 20 || isSelected) {
+      ctx.save();
+      ctx.translate(center.x, center.y);
+      ctx.rotate(labelAngle);
+      ctx.font = '700 11px -apple-system, BlinkMacSystemFont, "Noto Sans TC", sans-serif';
+      const textW = ctx.measureText(label).width;
+      const boxW = textW + 10;
+      const boxH = 18;
+      ctx.fillStyle = 'rgba(13, 19, 26, 0.88)';
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = 1;
+      this.roundRect(ctx, -boxW / 2, -boxH / 2, boxW, boxH, 5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = isSelected ? '#bae6fd' : '#fed7aa';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, 0, 0.5);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  drawSelectedObjectWallGuides(ctx, project) {
+    const isColumn = Boolean(this.store.selectedColumnId);
+    const item = isColumn
+      ? ((project.extensions && project.extensions.columns) || []).find((c) => c.id === this.store.selectedColumnId)
+      : ((project.extensions && project.extensions.furniture) || []).find((f) => f.id === this.store.selectedFurnitureId);
+    if (!item) return;
+
+    const refs = findNearestReferenceWallsForObject({ item, isColumn, project });
+    if (refs.length > 0) {
+      ctx.save();
+      for (const ref of refs) {
+        const s1 = worldToScreen(ref.wallFacePt, this.view);
+        const s2 = worldToScreen(ref.objEdgePt, this.view);
+        const screenDist = Math.hypot(s2.x - s1.x, s2.y - s1.y);
+        const isFlush = Math.abs(ref.netDistCm) < 0.15;
+
+        ctx.beginPath();
+        ctx.setLineDash([4, 4]);
+        ctx.moveTo(s1.x, s1.y);
+        ctx.lineTo(s2.x, s2.y);
+        ctx.lineWidth = isFlush ? 2 : 1.5;
+        ctx.strokeStyle = isFlush ? '#34d399' : 'rgba(52, 211, 153, 0.85)';
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // 端點小圓點
+        for (const sp of [s1, s2]) {
+          ctx.beginPath();
+          ctx.arc(sp.x, sp.y, 3, 0, Math.PI * 2);
+          ctx.fillStyle = '#34d399';
+          ctx.fill();
+        }
+
+        const labelText = isFlush ? '貼牆 0.0 cm' : `${formatCm(ref.netDistCm)} cm`;
+        const mx = (s1.x + s2.x) / 2;
+        const my = (s1.y + s2.y) / 2;
+        if (screenDist >= 20 || isFlush) {
+          this.drawFloatingTag(ctx, mx, my - 12, labelText, '#34d399');
+        }
+      }
+      ctx.restore();
+    }
+
+    // 若拖曳中有磁吸輔助線，畫出綠色高亮貼合線
+    if (Array.isArray(this.dragSnapGuides) && this.dragSnapGuides.length > 0) {
+      ctx.save();
+      for (const g of this.dragSnapGuides) {
+        const a = worldToScreen(g.a, this.view);
+        const b = worldToScreen(g.b, this.view);
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.lineWidth = 2.2;
+        ctx.strokeStyle = '#34d399';
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
   }
 
   drawVoicePin(ctx, vn, pinIndex, isSelected) {

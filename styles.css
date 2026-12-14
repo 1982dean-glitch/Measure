@@ -515,8 +515,20 @@ input {
   background: rgba(13, 19, 26, 0.92);
   border: 1px solid var(--border);
   backdrop-filter: blur(8px);
-  z-index: 20;
+  z-index: 26;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+}
+
+.check-menu-panel {
+  position: absolute;
+  right: 10px;
+  bottom: 54px;
+  width: 210px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  z-index: 28;
 }
 
 .submode-pill {
