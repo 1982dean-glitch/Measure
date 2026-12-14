@@ -3105,8 +3105,8 @@ class MeasureApp {
     const name = this.el.furnNameInput.value.trim() || (this.furnDraft.kind === 'fixed' ? '固定櫃' : '家具');
     const note = this.el.furnNoteInput.value.trim();
 
-    if (!Number.isFinite(widthCm) || widthCm < 5 || !Number.isFinite(depthCm) || depthCm < 5) {
-      this.showToast('寬度與深度至少須大於 5 cm');
+    if (!Number.isFinite(widthCm) || widthCm < 1 || !Number.isFinite(depthCm) || depthCm < 1) {
+      this.showToast('寬度與深度至少須大於 1 cm');
       return;
     }
 
