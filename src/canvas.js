@@ -2097,34 +2097,51 @@ export class MeasureCanvas {
 
     const wPx = Math.hypot(corners[1].x - corners[0].x, corners[1].y - corners[0].y);
     const dPx = Math.hypot(corners[3].x - corners[0].x, corners[3].y - corners[0].y);
-    if (Math.max(wPx, dPx) >= 24) {
+    const longSidePx = Math.max(wPx, dPx);
+    if (longSidePx >= 24 || isSelected) {
       const hPart = Number.isFinite(item.heightCm) && item.heightCm > 0 ? ` H${formatCm(item.heightCm)}` : '';
-      const label = `${item.name} ${formatCm(item.widthCm)}×${formatCm(item.depthCm)}${hPart}`;
-      // 沿長邊方向排字（螢幕角度 Y 向下，故取 corners[0]->corners[1] 或 corners[0]->corners[3]）
-      const pStart = wPx >= dPx ? corners[0] : corners[0];
-      const pEnd = wPx >= dPx ? corners[1] : corners[3];
-      let angle = Math.atan2(pEnd.y - pStart.y, pEnd.x - pStart.x);
-      if (angle > Math.PI / 2 || angle <= -Math.PI / 2) angle += Math.PI;
+      const fullLabel = `${item.name} ${formatCm(item.widthCm)}×${formatCm(item.depthCm)}${hPart}`;
+      const shortLabel = String(item.name || '').trim() || (isFixed ? '櫃' : '家具');
 
-      ctx.save();
-      ctx.translate(center.x, center.y);
-      ctx.rotate(angle);
       ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "Noto Sans TC", sans-serif';
-      const textW = ctx.measureText(label).width;
-      const boxW = textW + 10;
-      const boxH = 18;
-      ctx.fillStyle = 'rgba(13, 19, 26, 0.86)';
-      ctx.strokeStyle = strokeColor;
-      ctx.lineWidth = 1;
-      this.roundRect(ctx, -boxW / 2, -boxH / 2, boxW, boxH, 5);
-      ctx.fill();
-      ctx.stroke();
+      const fullBoxW = ctx.measureText(fullLabel).width + 10;
+      const shortBoxW = ctx.measureText(shortLabel).width + 10;
 
-      ctx.fillStyle = isFixed ? '#fde68a' : '#a7f3d0';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(label, 0, 0.5);
-      ctx.restore();
+      // LOD 三段式標籤：放大顯示完整尺寸 -> 中等縮小僅顯示名稱 -> 極小則隱藏標籤（選取態一律完整顯示）
+      let displayLabel = null;
+      let boxW = 0;
+      if (isSelected || fullBoxW <= longSidePx - 6) {
+        displayLabel = fullLabel;
+        boxW = fullBoxW;
+      } else if (shortBoxW <= longSidePx - 4) {
+        displayLabel = shortLabel;
+        boxW = shortBoxW;
+      }
+
+      if (displayLabel) {
+        // 沿長邊方向排字（螢幕角度 Y 向下，故取 corners[0]->corners[1] 或 corners[0]->corners[3]）
+        const pStart = corners[0];
+        const pEnd = wPx >= dPx ? corners[1] : corners[3];
+        let angle = Math.atan2(pEnd.y - pStart.y, pEnd.x - pStart.x);
+        if (angle > Math.PI / 2 || angle <= -Math.PI / 2) angle += Math.PI;
+
+        ctx.save();
+        ctx.translate(center.x, center.y);
+        ctx.rotate(angle);
+        const boxH = 18;
+        ctx.fillStyle = 'rgba(13, 19, 26, 0.86)';
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = 1;
+        this.roundRect(ctx, -boxW / 2, -boxH / 2, boxW, boxH, 5);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = isFixed ? '#fde68a' : '#a7f3d0';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(displayLabel, 0, 0.5);
+        ctx.restore();
+      }
     }
     ctx.restore();
   }
@@ -2226,24 +2243,38 @@ export class MeasureCanvas {
     }
 
     if (maxSpanPx >= 20 || isSelected) {
-      ctx.save();
-      ctx.translate(center.x, center.y);
-      ctx.rotate(labelAngle);
+      const shortLabel = String(col.name || '柱').trim();
       ctx.font = '700 11px -apple-system, BlinkMacSystemFont, "Noto Sans TC", sans-serif';
-      const textW = ctx.measureText(label).width;
-      const boxW = textW + 10;
-      const boxH = 18;
-      ctx.fillStyle = 'rgba(13, 19, 26, 0.88)';
-      ctx.strokeStyle = strokeColor;
-      ctx.lineWidth = 1;
-      this.roundRect(ctx, -boxW / 2, -boxH / 2, boxW, boxH, 5);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = isSelected ? '#bae6fd' : '#fed7aa';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(label, 0, 0.5);
-      ctx.restore();
+      const fullBoxW = ctx.measureText(label).width + 10;
+      const shortBoxW = ctx.measureText(shortLabel).width + 10;
+
+      let displayLabel = null;
+      let boxW = 0;
+      if (isSelected || fullBoxW <= maxSpanPx - 4) {
+        displayLabel = label;
+        boxW = fullBoxW;
+      } else if (shortBoxW <= maxSpanPx - 2) {
+        displayLabel = shortLabel;
+        boxW = shortBoxW;
+      }
+
+      if (displayLabel) {
+        ctx.save();
+        ctx.translate(center.x, center.y);
+        ctx.rotate(labelAngle);
+        const boxH = 18;
+        ctx.fillStyle = 'rgba(13, 19, 26, 0.88)';
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = 1;
+        this.roundRect(ctx, -boxW / 2, -boxH / 2, boxW, boxH, 5);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = isSelected ? '#bae6fd' : '#fed7aa';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(displayLabel, 0, 0.5);
+        ctx.restore();
+      }
     }
     ctx.restore();
   }
