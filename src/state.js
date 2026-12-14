@@ -1094,8 +1094,8 @@ export class MeasureStore {
       name: String(name || '').trim() || (normKind === 'fixed' ? '固定櫃' : '家具'),
       x: round1(x),
       y: round1(y),
-      widthCm: Math.max(5, Math.min(3000, round1(widthCm))),
-      depthCm: Math.max(5, Math.min(3000, round1(depthCm))),
+      widthCm: Math.max(1, Math.min(3000, round1(widthCm))),
+      depthCm: Math.max(1, Math.min(3000, round1(depthCm))),
       heightCm: Number.isFinite(heightCm) && heightCm > 0 ? round1(heightCm) : null,
       angleDeg: Math.round(normAng * 10) / 10,
       note: String(note || '').trim(),
@@ -1127,10 +1127,10 @@ export class MeasureStore {
     }
     if (Number.isFinite(patch.x)) item.x = round1(patch.x);
     if (Number.isFinite(patch.y)) item.y = round1(patch.y);
-    if (Number.isFinite(patch.widthCm) && patch.widthCm >= 5) {
+    if (Number.isFinite(patch.widthCm) && patch.widthCm >= 1) {
       item.widthCm = Math.min(3000, round1(patch.widthCm));
     }
-    if (Number.isFinite(patch.depthCm) && patch.depthCm >= 5) {
+    if (Number.isFinite(patch.depthCm) && patch.depthCm >= 1) {
       item.depthCm = Math.min(3000, round1(patch.depthCm));
     }
     if (patch.heightCm === null) {
@@ -1394,6 +1394,176 @@ export class MeasureStore {
     if (this.selectedColumnId === columnId) this.selectedColumnId = null;
     this.saveToStorage();
     this.notify();
+  }
+
+  // ==================== 物件群組 (groupId 綁定與整組操作) ====================
+
+  getGroupMembers(groupId) {
+    if (!groupId) return [];
+    const p = this.project;
+    const members = [];
+    for (const f of (p.extensions && p.extensions.furniture) || []) {
+      if (f.groupId === groupId) members.push({ type: 'furniture', item: f });
+    }
+    for (const c of (p.extensions && p.extensions.columns) || []) {
+      if (c.groupId === groupId) members.push({ type: 'column', item: c });
+    }
+    return members;
+  }
+
+  setObjectGroup(kind, id, groupId) {
+    const p = this.project;
+    const list = kind === 'column' ? p.extensions.columns || [] : p.extensions.furniture || [];
+    const target = list.find((x) => x.id === id);
+    if (!target) return false;
+    if (groupId) {
+      target.groupId = groupId;
+    } else {
+      delete target.groupId;
+    }
+    this.saveToStorage();
+    this.notify();
+    return true;
+  }
+
+  ungroupById(groupId) {
+    if (!groupId) return false;
+    const members = this.getGroupMembers(groupId);
+    if (members.length === 0) return false;
+    this.pushHistory();
+    for (const m of members) {
+      delete m.item.groupId;
+    }
+    this.saveToStorage();
+    this.notify();
+    return true;
+  }
+
+  moveGroup(groupId, dx, dy, { recordHistory = false } = {}) {
+    if (!groupId) return false;
+    const members = this.getGroupMembers(groupId);
+    if (members.length === 0) return false;
+    if (recordHistory) this.pushHistory();
+    for (const m of members) {
+      m.item.x = round1(m.item.x + dx);
+      m.item.y = round1(m.item.y + dy);
+    }
+    this.saveToStorage();
+    this.notify();
+    return true;
+  }
+
+  rotateGroup(groupId, deltaDeg = 45) {
+    const members = this.getGroupMembers(groupId);
+    if (members.length === 0) return false;
+    this.pushHistory();
+    let sumX = 0;
+    let sumY = 0;
+    for (const m of members) {
+      sumX += m.item.x;
+      sumY += m.item.y;
+    }
+    const cx = sumX / members.length;
+    const cy = sumY / members.length;
+    const rad = degToRad(deltaDeg);
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+
+    for (const m of members) {
+      const dx = m.item.x - cx;
+      const dy = m.item.y - cy;
+      m.item.x = round1(cx + dx * cos - dy * sin);
+      m.item.y = round1(cy + dx * sin + dy * cos);
+      if (m.type !== 'column' || m.item.shape !== 'circle') {
+        const nextAng = (((Number(m.item.angleDeg) || 0) + deltaDeg) % 360 + 360) % 360;
+        m.item.angleDeg = Math.round(nextAng * 10) / 10;
+      }
+    }
+    this.saveToStorage();
+    this.notify();
+    return true;
+  }
+
+  mirrorGroup(groupId) {
+    const members = this.getGroupMembers(groupId);
+    if (members.length === 0) return false;
+    this.pushHistory();
+    const p = this.project;
+    let midX = null;
+    if (Array.isArray(p.nodes) && p.nodes.length >= 2) {
+      let minX = Infinity;
+      let maxX = -Infinity;
+      for (const n of p.nodes) {
+        minX = Math.min(minX, n.x);
+        maxX = Math.max(maxX, n.x);
+      }
+      if (Number.isFinite(minX) && maxX - minX >= 20) {
+        midX = (minX + maxX) / 2;
+      }
+    }
+    if (midX === null) {
+      midX = members.reduce((acc, m) => acc + m.item.x, 0) / members.length;
+    }
+    for (const m of members) {
+      m.item.x = round1(2 * midX - m.item.x);
+      if (m.type !== 'column' || m.item.shape !== 'circle') {
+        const curAng = Number(m.item.angleDeg) || 0;
+        m.item.angleDeg = Math.round((((180 - curAng) % 360) + 360) % 360 * 10) / 10;
+      }
+    }
+    this.saveToStorage();
+    this.notify();
+    return true;
+  }
+
+  duplicateGroup(groupId, offsetCm = 35) {
+    const members = this.getGroupMembers(groupId);
+    if (members.length === 0) return null;
+    this.pushHistory();
+    const p = this.project;
+    const newGroupId = makeId('grp');
+    let firstCreated = null;
+    let firstType = null;
+
+    for (const m of members) {
+      if (m.type === 'furniture') {
+        const src = m.item;
+        const copy = {
+          ...src,
+          id: makeId('furn'),
+          groupId: newGroupId,
+          x: round1(src.x + offsetCm),
+          y: round1(src.y - offsetCm)
+        };
+        p.extensions.furniture.push(copy);
+        if (!firstCreated) {
+          firstCreated = copy;
+          firstType = 'furniture';
+        }
+      } else {
+        const src = m.item;
+        const copy = {
+          ...src,
+          id: makeId('col'),
+          groupId: newGroupId,
+          x: round1(src.x + offsetCm),
+          y: round1(src.y - offsetCm)
+        };
+        p.extensions.columns.push(copy);
+        if (!firstCreated) {
+          firstCreated = copy;
+          firstType = 'column';
+        }
+      }
+    }
+    if (firstCreated) {
+      this.clearSelections({ notify: false });
+      if (firstType === 'column') this.selectedColumnId = firstCreated.id;
+      else this.selectedFurnitureId = firstCreated.id;
+    }
+    this.saveToStorage();
+    this.notify();
+    return { groupId: newGroupId, count: members.length };
   }
 
   // ==================== 現場錄音記事（中繼資料） ====================

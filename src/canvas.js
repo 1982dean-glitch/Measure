@@ -803,12 +803,16 @@ export class MeasureCanvas {
           nextX = snapped.x;
           nextY = snapped.y;
           this.dragSnapGuides = snapped.guides || [];
+          if (item.groupId) {
+            this.store.moveGroup(item.groupId, nextX - item.x, nextY - item.y, { recordHistory: false });
+          } else {
+            this.store.updateFurniture(
+              this.dragState.furnitureId,
+              { x: nextX, y: nextY },
+              { recordHistory: false }
+            );
+          }
         }
-        this.store.updateFurniture(
-          this.dragState.furnitureId,
-          { x: nextX, y: nextY },
-          { recordHistory: false }
-        );
         this.render();
       }
       return;
@@ -843,12 +847,16 @@ export class MeasureCanvas {
           nextX = snapped.x;
           nextY = snapped.y;
           this.dragSnapGuides = snapped.guides || [];
+          if (item.groupId) {
+            this.store.moveGroup(item.groupId, nextX - item.x, nextY - item.y, { recordHistory: false });
+          } else {
+            this.store.updateColumn(
+              this.dragState.columnId,
+              { x: nextX, y: nextY },
+              { recordHistory: false }
+            );
+          }
         }
-        this.store.updateColumn(
-          this.dragState.columnId,
-          { x: nextX, y: nextY },
-          { recordHistory: false }
-        );
         this.render();
       }
       return;
@@ -1211,9 +1219,15 @@ export class MeasureCanvas {
       return true;
     }
 
-    // 8. 檢查是否點到可見的簡易家具／固定櫃：首次輕點選取（可拖移/距牆/旋轉/鏡射/複製），再點一次開編輯視窗
+    // 8. 檢查是否點到可見的簡易家具／固定櫃：首次輕點選取（可拖移/距牆/旋轉/鏡射/複製/編組），再點一次開編輯視窗
     const hitFurn = findNearestFurniture(worldPt, project, this.view, 18, (f) => this.isFurnitureVisible(f));
     if (hitFurn) {
+      if (this.cb && this.cb.isGroupPickMode && this.cb.isGroupPickMode()) {
+        if (this.cb.onToggleGroupMember) {
+          this.cb.onToggleGroupMember('furniture', hitFurn.furniture.id);
+        }
+        return true;
+      }
       const isAlreadySel = this.store.selectedFurnitureId === hitFurn.furniture.id;
       if (isAlreadySel) {
         if (this.cb && this.cb.onSelectFurniture) {
@@ -1229,6 +1243,12 @@ export class MeasureCanvas {
     if (this.layerVisibility.columns) {
       const hitCol = findNearestColumn(worldPt, project, this.view, 18);
       if (hitCol) {
+        if (this.cb && this.cb.isGroupPickMode && this.cb.isGroupPickMode()) {
+          if (this.cb.onToggleGroupMember) {
+            this.cb.onToggleGroupMember('column', hitCol.column.id);
+          }
+          return true;
+        }
         const isAlreadySel = this.store.selectedColumnId === hitCol.column.id;
         if (isAlreadySel) {
           if (this.cb && this.cb.onSelectColumn) {
@@ -1293,19 +1313,29 @@ export class MeasureCanvas {
       }
     }
 
-    // 3c. 繪製簡易家具／固定櫃體（依活動家具 / 固定櫃開關獨立隱顯）
+    // 計算目前選取物件所屬的群組 ID，同群組成員一併高亮顯示
     const furnitureList = (project.extensions && project.extensions.furniture) || [];
+    const columnList = (project.extensions && project.extensions.columns) || [];
+    let activeGroupId = null;
+    if (this.store.selectedFurnitureId) {
+      const sf = furnitureList.find((x) => x.id === this.store.selectedFurnitureId);
+      if (sf && sf.groupId) activeGroupId = sf.groupId;
+    } else if (this.store.selectedColumnId) {
+      const sc = columnList.find((x) => x.id === this.store.selectedColumnId);
+      if (sc && sc.groupId) activeGroupId = sc.groupId;
+    }
+
+    // 3c. 繪製簡易家具／固定櫃體（依活動家具 / 固定櫃開關獨立隱顯）
     for (const f of furnitureList) {
       if (!this.isFurnitureVisible(f)) continue;
-      const isSelected = f.id === this.store.selectedFurnitureId;
+      const isSelected = f.id === this.store.selectedFurnitureId || Boolean(activeGroupId && f.groupId === activeGroupId);
       this.drawFurnitureItem(ctx, f, isSelected);
     }
 
     // 3d. 繪製獨立柱（S-COL 方柱／圓柱）
     if (this.layerVisibility.columns) {
-      const columnList = (project.extensions && project.extensions.columns) || [];
       for (const col of columnList) {
-        const isSelected = col.id === this.store.selectedColumnId;
+        const isSelected = col.id === this.store.selectedColumnId || Boolean(activeGroupId && col.groupId === activeGroupId);
         this.drawColumnItem(ctx, col, isSelected);
       }
     }

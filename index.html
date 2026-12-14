@@ -131,6 +131,8 @@
             <button id="btnQuickRotFurn" class="quick-chip-btn" type="button">↻ 45°</button>
             <button id="btnQuickMirrorFurn" class="quick-chip-btn" type="button">⇄ 鏡射</button>
             <button id="btnQuickDupFurn" class="quick-chip-btn" type="button">⧉ 複製</button>
+            <button id="btnQuickGroupFurn" class="quick-chip-btn" type="button" title="將多個家具或柱子綁定為同一群組">⊕ 編組</button>
+            <button id="btnQuickUngroupFurn" class="quick-chip-btn hidden" type="button" title="解除此群組綁定">⊖ 解散</button>
             <button id="btnQuickEditFurn" class="quick-chip-btn accent" type="button">✎ 編輯</button>
             <button id="btnQuickCloseSel2" class="quick-chip-btn muted" type="button" aria-label="取消選取">✕</button>
           </div>
@@ -630,6 +632,7 @@
         <div class="wall-chips-row" id="furnPresetTags">
           <button class="wall-chip" type="button" data-kind="movable" data-name="辦公桌" data-w="120" data-d="70" data-h="75">辦公桌</button>
           <button class="wall-chip" type="button" data-kind="movable" data-name="公文櫃" data-w="90" data-d="45" data-h="90">公文櫃</button>
+          <button class="wall-chip" type="button" data-kind="movable" data-name="OA屏風" data-w="120" data-d="2.5" data-h="110">OA屏風</button>
           <button class="wall-chip" type="button" data-kind="movable" data-name="餐桌" data-w="150" data-d="80" data-h="75">餐桌</button>
           <button class="wall-chip" type="button" data-kind="movable" data-name="書桌" data-w="120" data-d="60" data-h="75">書桌</button>
           <button class="wall-chip" type="button" data-kind="movable" data-name="雙人床" data-w="150" data-d="190" data-h="">雙人床</button>
@@ -651,11 +654,11 @@
         <div class="three-col-inputs">
           <label class="field-label">
             <span>寬 / 長 W (cm)</span>
-            <input id="furnWidthInput" class="text-input" type="number" inputmode="decimal" step="1" min="5" max="3000" placeholder="120" />
+            <input id="furnWidthInput" class="text-input" type="number" inputmode="decimal" step="0.1" min="1" max="3000" placeholder="120" />
           </label>
           <label class="field-label">
             <span>深 D (cm)</span>
-            <input id="furnDepthInput" class="text-input" type="number" inputmode="decimal" step="1" min="5" max="3000" placeholder="60" />
+            <input id="furnDepthInput" class="text-input" type="number" inputmode="decimal" step="0.1" min="1" max="3000" placeholder="60" />
           </label>
           <label class="field-label">
             <span>高 H (選填)</span>

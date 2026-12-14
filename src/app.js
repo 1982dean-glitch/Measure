@@ -52,6 +52,8 @@ class MeasureApp {
     this.listTab = 'checks'; // 'checks' | 'furniture' | 'voice'
     this.columnModalCtx = null;
     this.wallDistCtx = null;
+    this.groupPickMode = false;
+    this.groupPickGroupId = null;
     this.layerVisibility = this.loadLayerVisibilityPref();
     this.toastTimer = null;
 
@@ -112,6 +114,8 @@ class MeasureApp {
       btnQuickRotFurn: document.getElementById('btnQuickRotFurn'),
       btnQuickMirrorFurn: document.getElementById('btnQuickMirrorFurn'),
       btnQuickDupFurn: document.getElementById('btnQuickDupFurn'),
+      btnQuickGroupFurn: document.getElementById('btnQuickGroupFurn'),
+      btnQuickUngroupFurn: document.getElementById('btnQuickUngroupFurn'),
       btnQuickEditFurn: document.getElementById('btnQuickEditFurn'),
       btnQuickCloseSel2: document.getElementById('btnQuickCloseSel2'),
       openingQuickActions: document.getElementById('openingQuickActions'),
@@ -406,6 +410,10 @@ class MeasureApp {
       onSelectColumn: (col) => {
         this.openColumnModalForEdit(col);
       },
+      isGroupPickMode: () => this.groupPickMode,
+      onToggleGroupMember: (kind, id) => {
+        this.toggleGroupMemberPick(kind, id);
+      },
       onQuickSetWallSide: (segmentId, side) => {
         if (this.store.setSegmentWallOffset(segmentId, side)) {
           const label = side === 'left' ? '左側' : side === 'center' ? '置中' : '右側';
@@ -617,7 +625,13 @@ class MeasureApp {
     this.el.btnQuickRotFurn.addEventListener('click', () => {
       if (this.store.selectedColumnId) {
         const col = (this.store.project.extensions.columns || []).find((x) => x.id === this.store.selectedColumnId);
-        if (!col || col.shape === 'circle') return;
+        if (!col) return;
+        if (col.groupId && this.store.getGroupMembers(col.groupId).length > 1) {
+          this.store.rotateGroup(col.groupId, 45);
+          this.showToast('已旋轉整組物件 45°');
+          return;
+        }
+        if (col.shape === 'circle') return;
         const nextAng = (((Number(col.angleDeg) || 0) + 45) % 360 + 360) % 360;
         this.store.updateColumn(col.id, { angleDeg: nextAng });
         this.showToast(`已旋轉獨立柱至 ${Math.round(nextAng)}°`);
@@ -625,32 +639,97 @@ class MeasureApp {
       }
       const f = (this.store.project.extensions.furniture || []).find((x) => x.id === this.store.selectedFurnitureId);
       if (!f) return;
+      if (f.groupId && this.store.getGroupMembers(f.groupId).length > 1) {
+        this.store.rotateGroup(f.groupId, 45);
+        this.showToast('已旋轉整組物件 45°');
+        return;
+      }
       const nextAng = (((Number(f.angleDeg) || 0) + 45) % 360 + 360) % 360;
       this.store.updateFurniture(f.id, { angleDeg: nextAng });
       this.showToast(`已旋轉至 ${Math.round(nextAng)}°`);
     });
     this.el.btnQuickMirrorFurn.addEventListener('click', () => {
       if (this.store.selectedColumnId) {
+        const col = (this.store.project.extensions.columns || []).find((x) => x.id === this.store.selectedColumnId);
+        if (col && col.groupId && this.store.getGroupMembers(col.groupId).length > 1) {
+          this.store.mirrorGroup(col.groupId);
+          this.showToast('已鏡射整組物件');
+          return;
+        }
         if (this.store.mirrorColumn(this.store.selectedColumnId)) {
           this.showToast('已鏡射翻轉獨立柱');
         }
         return;
       }
       const fId = this.store.selectedFurnitureId;
+      const f = (this.store.project.extensions.furniture || []).find((x) => x.id === fId);
+      if (f && f.groupId && this.store.getGroupMembers(f.groupId).length > 1) {
+        this.store.mirrorGroup(f.groupId);
+        this.showToast('已鏡射整組物件');
+        return;
+      }
       if (fId && this.store.mirrorFurniture(fId)) {
         this.showToast('已鏡射翻轉物件');
       }
     });
     this.el.btnQuickDupFurn.addEventListener('click', () => {
       if (this.store.selectedColumnId) {
+        const col = (this.store.project.extensions.columns || []).find((x) => x.id === this.store.selectedColumnId);
+        if (col && col.groupId && this.store.getGroupMembers(col.groupId).length > 1) {
+          const res = this.store.duplicateGroup(col.groupId, 35);
+          if (res) this.showToast(`已複製整組 (${res.count} 件物件)`);
+          return;
+        }
         const copy = this.store.duplicateColumn(this.store.selectedColumnId, 35);
         if (copy) this.showToast(`已複製獨立柱「${copy.name}」，按住即可拖移`);
         return;
       }
       const fId = this.store.selectedFurnitureId;
       if (!fId) return;
+      const f = (this.store.project.extensions.furniture || []).find((x) => x.id === fId);
+      if (f && f.groupId && this.store.getGroupMembers(f.groupId).length > 1) {
+        const res = this.store.duplicateGroup(f.groupId, 35);
+        if (res) this.showToast(`已複製整組 (${res.count} 件物件)`);
+        return;
+      }
       const copy = this.store.duplicateFurniture(fId, 35);
       if (copy) this.showToast(`已複製「${copy.name}」，按住即可拖移`);
+    });
+    this.el.btnQuickGroupFurn.addEventListener('click', () => {
+      if (this.groupPickMode) {
+        this.exitGroupPickMode();
+        return;
+      }
+      const p = this.store.project;
+      let selItem = null;
+      let selKind = 'furniture';
+      if (this.store.selectedColumnId) {
+        selItem = (p.extensions.columns || []).find((x) => x.id === this.store.selectedColumnId);
+        selKind = 'column';
+      } else if (this.store.selectedFurnitureId) {
+        selItem = (p.extensions.furniture || []).find((x) => x.id === this.store.selectedFurnitureId);
+      }
+      if (!selItem) return;
+      this.store.pushHistory();
+      let gid = selItem.groupId;
+      if (!gid) {
+        gid = `grp_${Date.now().toString(36)}`;
+        this.store.setObjectGroup(selKind, selItem.id, gid);
+      }
+      this.groupPickMode = true;
+      this.groupPickGroupId = gid;
+      this.syncUi();
+      this.showToast('編組模式：請點選其他家具或柱子加入群組，完成後點「✓ 完成」');
+    });
+    this.el.btnQuickUngroupFurn.addEventListener('click', () => {
+      const p = this.store.project;
+      const selItem = this.store.selectedColumnId
+        ? (p.extensions.columns || []).find((x) => x.id === this.store.selectedColumnId)
+        : (p.extensions.furniture || []).find((x) => x.id === this.store.selectedFurnitureId);
+      if (!selItem || !selItem.groupId) return;
+      this.exitGroupPickMode(true);
+      this.store.ungroupById(selItem.groupId);
+      this.showToast('已解散此群組，恢復各自獨立編輯');
     });
     this.el.btnQuickEditFurn.addEventListener('click', () => {
       if (this.store.selectedColumnId) {
@@ -1543,13 +1622,16 @@ class MeasureApp {
       this.el.segQuickActions.querySelectorAll('[data-wall-side]').forEach((btn) => {
         btn.classList.toggle('active', curSide === btn.dataset.wallSide);
       });
-    } else if (selCol) {
-      const isCircle = selCol.shape === 'circle';
-      this.el.btnQuickRotFurn.classList.toggle('hidden', isCircle);
-      this.el.btnQuickMirrorFurn.classList.toggle('hidden', isCircle);
-    } else if (selFurn) {
-      this.el.btnQuickRotFurn.classList.remove('hidden');
-      this.el.btnQuickMirrorFurn.classList.remove('hidden');
+    } else if (selCol || selFurn) {
+      const activeItem = selCol || selFurn;
+      const grpCount = activeItem.groupId ? this.store.getGroupMembers(activeItem.groupId).length : 0;
+      const isMultiGroup = grpCount > 1;
+      const isCircleOnly = Boolean(selCol && selCol.shape === 'circle' && !isMultiGroup);
+      this.el.btnQuickRotFurn.classList.toggle('hidden', isCircleOnly);
+      this.el.btnQuickMirrorFurn.classList.toggle('hidden', isCircleOnly);
+      this.el.btnQuickGroupFurn.classList.toggle('active', this.groupPickMode);
+      this.el.btnQuickGroupFurn.textContent = this.groupPickMode ? '✓ 完成' : isMultiGroup ? `⊕ 組(${grpCount})` : '⊕ 編組';
+      this.el.btnQuickUngroupFurn.classList.toggle('hidden', !isMultiGroup);
     } else if (selOp) {
       const isDoor = selOp.kind === 'door';
       this.el.btnQuickFlipSwing.classList.toggle('hidden', !isDoor);
@@ -3895,6 +3977,39 @@ class MeasureApp {
     }
     this.el.wallDistModal.classList.add('hidden');
     this.showToast(`已精準定位（距牆 ${formatCm(distA)} cm${Number.isFinite(distB) ? ` / ${formatCm(distB)} cm` : ''}）`);
+  }
+
+  toggleGroupMemberPick(kind, id) {
+    if (!this.groupPickMode || !this.groupPickGroupId) return;
+    const p = this.store.project;
+    const list = kind === 'column' ? p.extensions.columns || [] : p.extensions.furniture || [];
+    const target = list.find((x) => x.id === id);
+    if (!target) return;
+
+    const alreadyIn = target.groupId === this.groupPickGroupId;
+    this.store.setObjectGroup(kind, id, alreadyIn ? null : this.groupPickGroupId);
+    const cnt = this.store.getGroupMembers(this.groupPickGroupId).length;
+    this.showToast(alreadyIn ? `已移出群組（目前 ${cnt} 件）` : `已加入群組（目前 ${cnt} 件）`);
+  }
+
+  exitGroupPickMode(silent = false) {
+    if (!this.groupPickMode) return;
+    const gid = this.groupPickGroupId;
+    this.groupPickMode = false;
+    this.groupPickGroupId = null;
+    if (gid && this.store.getGroupMembers(gid).length <= 1) {
+      // 若只剩單一物件則自動清除無意義的群組標籤
+      const members = this.store.getGroupMembers(gid);
+      for (const m of members) {
+        delete m.item.groupId;
+      }
+      this.store.saveToStorage();
+    }
+    this.syncUi();
+    if (!silent && gid) {
+      const cnt = this.store.getGroupMembers(gid).length;
+      if (cnt > 1) this.showToast(`已完成 ${cnt} 件物件群組綁定`);
+    }
   }
 
   escapeHtml(str) {

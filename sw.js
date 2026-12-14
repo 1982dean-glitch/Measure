@@ -1,5 +1,5 @@
 // Measure PWA 離線快取 Service Worker（Network-First + 離線自動回退快取）
-const CACHE_NAME = 'measure-pwa-v0.1.32';
+const CACHE_NAME = 'measure-pwa-v0.2.0';
 const ASSETS = [
   './',
   './index.html',
