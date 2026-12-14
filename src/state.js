@@ -590,6 +590,12 @@ export class MeasureStore {
     this.notify();
   }
 
+  selectCheckLine(checkLineId) {
+    this.clearSelections({ notify: false });
+    this.selectedCheckLineId = checkLineId;
+    this.notify();
+  }
+
   selectOpening(segmentId, openingId) {
     this.clearSelections({ notify: false });
     this.selectedOpening = { segmentId, openingId };
@@ -894,6 +900,19 @@ export class MeasureStore {
     if (Number.isFinite(measuredLength)) cl.measuredLength = round1(measuredLength);
     if (typeof label === 'string' && label.trim()) cl.label = label.trim();
     if (typeof note === 'string') cl.note = note.trim();
+    syncCheckLines(p);
+    this.saveToStorage();
+    this.notify();
+    return true;
+  }
+
+  moveCheckLine(checkLineId, { start, end }, { recordHistory = true } = {}) {
+    const p = this.project;
+    const cl = p.checkLines.find((c) => c.id === checkLineId);
+    if (!cl || !start || !end) return false;
+    if (recordHistory) this.pushHistory();
+    cl.start = { ...start };
+    cl.end = { ...end };
     syncCheckLines(p);
     this.saveToStorage();
     this.notify();

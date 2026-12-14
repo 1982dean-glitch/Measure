@@ -2352,3 +2352,84 @@ export function snapObjectToWallsAndNeighbors({
 
   return { x: round1(x), y: round1(y), guides };
 }
+
+// 判斷十字檢核線是否允許平行平移（任一端點綁定牆角節點之對角線維持鎖定，避免誤拖跑掉對角檢核）
+export function canShiftCheckLine(checkLine) {
+  if (!checkLine || !checkLine.start || !checkLine.end) return false;
+  return checkLine.start.type !== 'node' && checkLine.end.type !== 'node';
+}
+
+// 沿垂直於十字檢核線的方向平行滑動（水平線上下平移、垂直線左右平移），兩端點維持緊貼各自牆段且絕不歪斜
+export function computeShiftedCheckLineAnchors({ checkLine, project, deltaWorld }) {
+  if (!canShiftCheckLine(checkLine)) return null;
+  const nodeMap = getNodeMap(project);
+  const ev = evaluateCheckLine(checkLine, project, nodeMap);
+  const p1 = ev && ev.p1;
+  const p2 = ev && ev.p2;
+  if (!p1 || !p2) return null;
+
+  const dx = p2.x - p1.x;
+  const dy = p2.y - p1.y;
+  const len = Math.hypot(dx, dy);
+  if (len < 1e-6) return null;
+
+  // 垂直於線段的單位法向量（水平線 -> 純 Y 方向，垂直線 -> 純 X 方向）
+  const nx = -dy / len;
+  const ny = dx / len;
+  const rawShift = (Number(deltaWorld.x) || 0) * nx + (Number(deltaWorld.y) || 0) * ny;
+
+  // 計算每個綁牆端點在 t ∈ [0.01, 0.99] 範圍內允許的合法 shift 區間，取交集保證兩端不超牆且保持嚴格平行
+  let allowedMin = -Infinity;
+  let allowedMax = Infinity;
+  const segCache = new Map();
+
+  for (const key of ['start', 'end']) {
+    const anchor = checkLine[key];
+    if (anchor.type !== 'segment' || !anchor.segmentId) continue;
+    const seg = (project.segments || []).find((s) => s.id === anchor.segmentId);
+    const ep = seg ? getSegmentEndpoints(seg, nodeMap) : null;
+    if (!ep) continue;
+
+    const wx = ep.p2.x - ep.p1.x;
+    const wy = ep.p2.y - ep.p1.y;
+    const wn = wx * nx + wy * ny;
+    if (Math.abs(wn) < 1e-4) {
+      // 該牆段幾乎與檢核線平行，無法沿法向滑動
+      return null;
+    }
+    const t0 = Number.isFinite(anchor.t) ? anchor.t : 0.5;
+    const s1 = (0.01 - t0) * wn;
+    const s2 = (0.99 - t0) * wn;
+    allowedMin = Math.max(allowedMin, Math.min(s1, s2));
+    allowedMax = Math.min(allowedMax, Math.max(s1, s2));
+    segCache.set(key, { ep, wx, wy, wn, t0 });
+  }
+
+  if (allowedMin > allowedMax) return null;
+  const clampedShift = Math.max(allowedMin, Math.min(allowedMax, rawShift));
+
+  const buildNextAnchor = (key, origPt) => {
+    const anchor = checkLine[key];
+    if (anchor.type === 'segment' && segCache.has(key)) {
+      const { ep, wx, wy, wn, t0 } = segCache.get(key);
+      const nextT = Math.max(0.01, Math.min(0.99, t0 + clampedShift / wn));
+      return {
+        ...anchor,
+        t: nextT,
+        x: round1(ep.p1.x + wx * nextT),
+        y: round1(ep.p1.y + wy * nextT)
+      };
+    }
+    return {
+      ...anchor,
+      x: round1(origPt.x + nx * clampedShift),
+      y: round1(origPt.y + ny * clampedShift)
+    };
+  };
+
+  return {
+    start: buildNextAnchor('start', p1),
+    end: buildNextAnchor('end', p2),
+    shiftCm: round1(clampedShift)
+  };
+}

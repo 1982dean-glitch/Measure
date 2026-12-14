@@ -17,7 +17,8 @@ import {
   getNodeMap,
   computeWallAttachedFurniturePose,
   findNearestReferenceWallsForObject,
-  computeObjectPosFromWallDistances
+  computeObjectPosFromWallDistances,
+  canShiftCheckLine
 } from './geometry.js';
 import {
   saveAudioBlob,
@@ -118,6 +119,10 @@ class MeasureApp {
       btnQuickFlipHinge: document.getElementById('btnQuickFlipHinge'),
       btnQuickEditOpening: document.getElementById('btnQuickEditOpening'),
       btnQuickCloseSel3: document.getElementById('btnQuickCloseSel3'),
+      checkQuickActions: document.getElementById('checkQuickActions'),
+      btnQuickMoveCheck: document.getElementById('btnQuickMoveCheck'),
+      btnQuickEditCheck: document.getElementById('btnQuickEditCheck'),
+      btnQuickCloseSel4: document.getElementById('btnQuickCloseSel4'),
       paramDrawerPanel: document.getElementById('paramDrawerPanel'),
       btnCloseParamDrawer: document.getElementById('btnCloseParamDrawer'),
       btnAngleSnap: document.getElementById('btnAngleSnap'),
@@ -528,6 +533,7 @@ class MeasureApp {
         this.store.selectedSegmentId ||
         this.store.selectedFurnitureId ||
         this.store.selectedColumnId ||
+        this.store.selectedCheckLineId ||
         this.store.selectedOpening
       ) {
         this.store.clearSelections();
@@ -664,7 +670,25 @@ class MeasureApp {
       const sel = this.store.selectedOpening;
       if (sel) this.openOpeningModal(sel.segmentId, sel.openingId);
     });
-    [this.el.btnQuickCloseSel1, this.el.btnQuickCloseSel2, this.el.btnQuickCloseSel3].forEach((btn) => {
+    this.el.btnQuickMoveCheck.addEventListener('click', () => {
+      const cl = (this.store.project.checkLines || []).find((c) => c.id === this.store.selectedCheckLineId);
+      if (!cl) return;
+      if (canShiftCheckLine(cl)) {
+        this.showToast('請直接按住高亮十字線拖曳，即可上下／左右平移避開物件');
+      } else {
+        this.showToast('此為綁定牆角之對角檢核線，維持鎖定牆角');
+      }
+    });
+    this.el.btnQuickEditCheck.addEventListener('click', () => {
+      const cl = (this.store.project.checkLines || []).find((c) => c.id === this.store.selectedCheckLineId);
+      if (cl) this.openKeypadForEditCheckLine(cl);
+    });
+    [
+      this.el.btnQuickCloseSel1,
+      this.el.btnQuickCloseSel2,
+      this.el.btnQuickCloseSel3,
+      this.el.btnQuickCloseSel4
+    ].forEach((btn) => {
       btn.addEventListener('click', () => this.store.clearSelections());
     });
 
@@ -1482,6 +1506,9 @@ class MeasureApp {
     const selCol = this.store.selectedColumnId
       ? (p.extensions.columns || []).find((c) => c.id === this.store.selectedColumnId)
       : null;
+    const selCheck = this.store.selectedCheckLineId
+      ? (p.checkLines || []).find((c) => c.id === this.store.selectedCheckLineId)
+      : null;
     let selOp = null;
     if (this.store.selectedOpening) {
       const oSeg = p.segments.find((s) => s.id === this.store.selectedOpening.segmentId);
@@ -1491,12 +1518,13 @@ class MeasureApp {
       if (oSeg && oItem) selOp = oItem;
     }
 
-    const hasQuickSelection = Boolean(selSeg || selFurn || selCol || selOp);
+    const hasQuickSelection = Boolean(selSeg || selFurn || selCol || selOp || selCheck);
     this.el.btnParamDrawer.classList.toggle('hidden', hasQuickSelection);
     this.el.selectionQuickBar.classList.toggle('hidden', !hasQuickSelection);
     this.el.segQuickActions.classList.toggle('hidden', !selSeg);
     this.el.furnQuickActions.classList.toggle('hidden', !(selFurn || selCol));
     this.el.openingQuickActions.classList.toggle('hidden', !selOp);
+    this.el.checkQuickActions.classList.toggle('hidden', !selCheck);
 
     if (selSeg) {
       const curSide = selSeg.wall && selSeg.wall.thicknessCm > 0 ? (selSeg.wall.offsetSide || 'right') : null;
@@ -1514,6 +1542,9 @@ class MeasureApp {
       const isDoor = selOp.kind === 'door';
       this.el.btnQuickFlipSwing.classList.toggle('hidden', !isDoor);
       this.el.btnQuickFlipHinge.classList.toggle('hidden', !isDoor);
+    } else if (selCheck) {
+      const shiftable = canShiftCheckLine(selCheck);
+      this.el.btnQuickMoveCheck.classList.toggle('hidden', !shiftable);
     }
 
     this.renderLayerModalUi();

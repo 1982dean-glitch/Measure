@@ -142,6 +142,13 @@
             <button id="btnQuickEditOpening" class="quick-chip-btn" type="button">✎ 編輯</button>
             <button id="btnQuickCloseSel3" class="quick-chip-btn muted" type="button" aria-label="取消選取">✕</button>
           </div>
+
+          <!-- 選取十字檢核線：平行平移提示 / 編輯 -->
+          <div id="checkQuickActions" class="quick-group hidden">
+            <button id="btnQuickMoveCheck" class="quick-chip-btn" type="button" title="按住高亮十字線可沿垂直或水平方向平移">✥ 平移</button>
+            <button id="btnQuickEditCheck" class="quick-chip-btn accent" type="button">✎ 編輯</button>
+            <button id="btnQuickCloseSel4" class="quick-chip-btn muted" type="button" aria-label="取消選取">✕</button>
+          </div>
         </div>
 
         <div class="undo-redo-pills">
@@ -621,16 +628,13 @@
 
         <span class="option-label">常用名稱（點一下自動帶入參考尺寸）</span>
         <div class="wall-chips-row" id="furnPresetTags">
+          <button class="wall-chip" type="button" data-kind="movable" data-name="辦公桌" data-w="120" data-d="70" data-h="75">辦公桌</button>
+          <button class="wall-chip" type="button" data-kind="movable" data-name="公文櫃" data-w="90" data-d="45" data-h="90">公文櫃</button>
           <button class="wall-chip" type="button" data-kind="movable" data-name="餐桌" data-w="150" data-d="80" data-h="75">餐桌</button>
           <button class="wall-chip" type="button" data-kind="movable" data-name="書桌" data-w="120" data-d="60" data-h="75">書桌</button>
-          <button class="wall-chip" type="button" data-kind="movable" data-name="沙發" data-w="220" data-d="90" data-h="85">沙發</button>
-          <button class="wall-chip" type="button" data-kind="movable" data-name="茶幾" data-w="110" data-d="60" data-h="42">茶幾</button>
           <button class="wall-chip" type="button" data-kind="movable" data-name="雙人床" data-w="150" data-d="190" data-h="">雙人床</button>
           <button class="wall-chip" type="button" data-kind="fixed" data-name="衣櫃" data-w="180" data-d="60" data-h="240">衣櫃</button>
           <button class="wall-chip" type="button" data-kind="fixed" data-name="廚具" data-w="240" data-d="60" data-h="240">廚具</button>
-          <button class="wall-chip" type="button" data-kind="fixed" data-name="鞋櫃" data-w="120" data-d="40" data-h="110">鞋櫃</button>
-          <button class="wall-chip" type="button" data-kind="fixed" data-name="電器櫃" data-w="60" data-d="60" data-h="210">電器櫃</button>
-          <button class="wall-chip" type="button" data-kind="fixed" data-name="電視櫃" data-w="180" data-d="45" data-h="50">電視櫃</button>
         </div>
 
         <div class="two-col-inputs">

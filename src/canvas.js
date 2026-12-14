@@ -32,6 +32,8 @@ import {
   findNearestColumn,
   snapObjectToWallsAndNeighbors,
   findNearestReferenceWallsForObject,
+  canShiftCheckLine,
+  computeShiftedCheckLineAnchors,
   computeProjectBounds,
   chooseGridStepCm
 } from './geometry.js';
@@ -359,6 +361,50 @@ export class MeasureCanvas {
           furnitureId: hitSelFurn.furniture.id,
           startX: hitSelFurn.furniture.x,
           startY: hitSelFurn.furniture.y,
+          grabWorld: worldPt,
+          historyPushed: false
+        };
+        this.render();
+        return;
+      }
+    }
+
+    if (this.store.selectedColumnId && this.layerVisibility.columns) {
+      const hitSelCol = findNearestColumn(
+        worldPt,
+        project,
+        this.view,
+        22,
+        (c) => c.id === this.store.selectedColumnId
+      );
+      if (hitSelCol) {
+        this.dragState = {
+          kind: 'drag-column',
+          pointerId: e.pointerId,
+          downScreen: pt,
+          moved: false,
+          columnId: hitSelCol.column.id,
+          startX: hitSelCol.column.x,
+          startY: hitSelCol.column.y,
+          grabWorld: worldPt,
+          historyPushed: false
+        };
+        this.render();
+        return;
+      }
+    }
+
+    if (this.store.selectedCheckLineId && this.layerVisibility.checks) {
+      const hitSelCheck = findNearestCheckLine(worldPt, project, this.view, 24);
+      if (hitSelCheck && hitSelCheck.checkLine.id === this.store.selectedCheckLineId && canShiftCheckLine(hitSelCheck.checkLine)) {
+        this.dragState = {
+          kind: 'drag-checkline',
+          pointerId: e.pointerId,
+          downScreen: pt,
+          moved: false,
+          checkLineId: hitSelCheck.checkLine.id,
+          origStart: { ...hitSelCheck.checkLine.start },
+          origEnd: { ...hitSelCheck.checkLine.end },
           grabWorld: worldPt,
           historyPushed: false
         };
@@ -786,6 +832,40 @@ export class MeasureCanvas {
       return;
     }
 
+    if (this.dragState.kind === 'drag-checkline') {
+      if (dragDistPx > 8) this.dragState.moved = true;
+      if (this.dragState.moved) {
+        const curWorld = screenToWorld(pt, this.view);
+        const deltaWorld = {
+          x: curWorld.x - this.dragState.grabWorld.x,
+          y: curWorld.y - this.dragState.grabWorld.y
+        };
+        const baseCheck = {
+          id: this.dragState.checkLineId,
+          start: this.dragState.origStart,
+          end: this.dragState.origEnd
+        };
+        const shifted = computeShiftedCheckLineAnchors({
+          checkLine: baseCheck,
+          project: this.store.project,
+          deltaWorld
+        });
+        if (shifted) {
+          if (!this.dragState.historyPushed) {
+            this.store.pushHistory();
+            this.dragState.historyPushed = true;
+          }
+          this.store.moveCheckLine(
+            this.dragState.checkLineId,
+            { start: shifted.start, end: shifted.end },
+            { recordHistory: false }
+          );
+          this.render();
+        }
+      }
+      return;
+    }
+
     if (this.dragState.kind === 'place-furniture' && this.dragState.moved) {
       const touchOffsetY = this.dragState.pointerType === 'touch' ? -28 : 0;
       const aimedPt = { x: pt.x, y: pt.y + touchOffsetY };
@@ -1037,14 +1117,17 @@ export class MeasureCanvas {
       return true;
     }
 
-    // 3. 若開啟顯示檢核線，檢查是否點到檢核線
+    // 3. 若開啟顯示檢核線，檢查是否點到檢核線：首次輕點先選取（可上下／左右平移），再點一次開編輯視窗
     if (this.layerVisibility.checks) {
       const hitCheck = findNearestCheckLine(worldPt, project, this.view, 22);
       if (hitCheck) {
-        this.store.clearSelections({ notify: false });
-        this.store.selectedCheckLineId = hitCheck.checkLine.id;
-        if (this.cb && this.cb.onSelectCheckLine) {
-          this.cb.onSelectCheckLine(hitCheck.checkLine);
+        const isAlreadySel = this.store.selectedCheckLineId === hitCheck.checkLine.id;
+        if (isAlreadySel) {
+          if (this.cb && this.cb.onSelectCheckLine) {
+            this.cb.onSelectCheckLine(hitCheck.checkLine);
+          }
+        } else {
+          this.store.selectCheckLine(hitCheck.checkLine.id);
         }
         return true;
       }
