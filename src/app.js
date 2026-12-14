@@ -34,14 +34,6 @@ import { parseSpokenCm, VoiceInputController } from './voice.js';
 const ANGLE_CYCLE = [45, 15, 0]; // 預設 45° -> 15° -> 自由角度
 const VOICE_AUTO_KEY = 'measure_voice_auto_v1';
 const LAYER_VIS_KEY = 'measure_layers_v1';
-
-// ==================== Google Drive 自動背景同步設定 (GAS Web App) ====================
-// 請將部署 gas/Code.gs 後取得的網頁應用程式網址 (https://script.google.com/macros/s/.../exec) 貼於下方：
-const GAS_SYNC_URL = 'YOUR_GAS_WEB_APP_URL';
-const GAS_SECRET_TOKEN = 'measure_sync_2026';
-const DRIVE_PENDING_SYNC_KEY = 'measure_drive_pending_sync_v1';
-const DRIVE_CUSTOM_URL_KEY = 'measure_drive_custom_url_v1';
-const DRIVE_SYNC_DEBOUNCE_MS = 3000;
 const DEFAULT_LAYERS = {
   checks: true,
   beams: true,
@@ -62,11 +54,6 @@ class MeasureApp {
     this.wallDistCtx = null;
     this.layerVisibility = this.loadLayerVisibilityPref();
     this.toastTimer = null;
-
-    // Google Drive 背景自動同步狀態（3 秒防抖動 + 離線斷網自動補傳）
-    this.driveSyncTimer = null;
-    this.driveSyncInFlight = false;
-    this.driveSyncQueued = false;
 
     // 家具與離線錄音記事草稿狀態
     this.furnDraft = null;
@@ -96,17 +83,8 @@ class MeasureApp {
     this.store.subscribe(() => {
       this.syncUi();
     });
-    this.store.onAfterSave = () => {
-      this.scheduleAutoDriveSync();
-    };
-    window.addEventListener('online', () => {
-      this.flushPendingDriveSync();
-    });
     this.syncUi();
     this.registerServiceWorker();
-    if (navigator.onLine && this.hasPendingDriveSync()) {
-      this.flushPendingDriveSync();
-    }
   }
 
   bindDom() {
@@ -119,7 +97,6 @@ class MeasureApp {
       btnUndo: document.getElementById('btnUndo'),
       btnRedo: document.getElementById('btnRedo'),
       btnFit: document.getElementById('btnFit'),
-      btnSyncDriveNow: document.getElementById('btnSyncDriveNow'),
       btnExportDxf: document.getElementById('btnExportDxf'),
       toastBanner: document.getElementById('toastBanner'),
       btnParamDrawer: document.getElementById('btnParamDrawer'),
@@ -1314,20 +1291,6 @@ class MeasureApp {
       this.closeFloatingPanels();
       this.openProjectModal();
     });
-    this.el.btnSyncDriveNow.addEventListener('click', () => {
-      this.closeFloatingPanels();
-      if (!this.getEffectiveGasSyncUrl()) {
-        const input = window.prompt(
-          '尚未設定 GAS 網頁應用程式網址。\n可直接貼上您的 Google Apps Script 網址（https://script.google.com/macros/s/.../exec），或改寫 src/app.js 的 GAS_SYNC_URL：',
-          ''
-        );
-        if (!input || !input.trim()) return;
-        try {
-          localStorage.setItem(DRIVE_CUSTOM_URL_KEY, input.trim());
-        } catch (_) {}
-      }
-      this.syncProjectToGoogleDrive({ manual: true });
-    });
     this.el.btnCloseProjectModal.addEventListener('click', () => this.el.projectModal.classList.add('hidden'));
     this.el.projectModal.addEventListener('click', (e) => {
       if (e.target === this.el.projectModal) this.el.projectModal.classList.add('hidden');
@@ -1361,7 +1324,6 @@ class MeasureApp {
       const fname = buildExportFilename(p.name, 'json');
       downloadTextFile(fname, JSON.stringify(p, null, 2), 'application/json;charset=utf-8');
       this.showToast(`已匯出備份：${fname}`);
-      this.syncProjectToGoogleDrive({ manual: false });
     });
 
     this.el.btnImportJson.addEventListener('click', () => {
@@ -3701,145 +3663,6 @@ class MeasureApp {
     const fname = buildExportFilename(p.name, 'dxf');
     downloadTextFile(fname, dxfContent, 'application/dxf');
     this.showToast(`已匯出 AutoCAD 2D 圖檔：${fname}`);
-    this.syncProjectToGoogleDrive({ manual: false });
-  }
-
-  // ==================== Google Drive 自動背景同步（JSON + DXF） ====================
-
-  getEffectiveGasSyncUrl() {
-    if (GAS_SYNC_URL && GAS_SYNC_URL !== 'YOUR_GAS_WEB_APP_URL' && /^https?:\/\//i.test(GAS_SYNC_URL.trim())) {
-      return GAS_SYNC_URL.trim();
-    }
-    try {
-      const custom = localStorage.getItem(DRIVE_CUSTOM_URL_KEY);
-      if (custom && /^https?:\/\//i.test(custom.trim())) return custom.trim();
-    } catch (_) {}
-    return '';
-  }
-
-  setPendingDriveSync(pending) {
-    try {
-      if (pending) {
-        localStorage.setItem(DRIVE_PENDING_SYNC_KEY, JSON.stringify({ pending: true, at: new Date().toISOString() }));
-      } else {
-        localStorage.removeItem(DRIVE_PENDING_SYNC_KEY);
-      }
-    } catch (_) {}
-  }
-
-  hasPendingDriveSync() {
-    try {
-      return Boolean(localStorage.getItem(DRIVE_PENDING_SYNC_KEY));
-    } catch (_) {
-      return false;
-    }
-  }
-
-  scheduleAutoDriveSync() {
-    if (!this.getEffectiveGasSyncUrl()) return;
-    if (this.driveSyncTimer) {
-      clearTimeout(this.driveSyncTimer);
-    }
-    this.driveSyncTimer = setTimeout(() => {
-      this.driveSyncTimer = null;
-      this.syncProjectToGoogleDrive({ manual: false });
-    }, DRIVE_SYNC_DEBOUNCE_MS);
-  }
-
-  flushPendingDriveSync() {
-    if (!navigator.onLine) return;
-    if (!this.getEffectiveGasSyncUrl()) return;
-    if (!this.hasPendingDriveSync()) return;
-    this.syncProjectToGoogleDrive({ manual: false, fromReconnect: true });
-  }
-
-  async syncProjectToGoogleDrive({ manual = false, fromReconnect = false } = {}) {
-    if (this.driveSyncTimer) {
-      clearTimeout(this.driveSyncTimer);
-      this.driveSyncTimer = null;
-    }
-
-    const url = this.getEffectiveGasSyncUrl();
-    if (!url) {
-      if (manual) this.showToast('尚未設定 GAS 雲端同步網址');
-      return { ok: false, skipped: true };
-    }
-
-    // 離線狀態（工地無訊號）：標記待同步於 localStorage，絕不阻斷本機繪圖
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      this.setPendingDriveSync(true);
-      if (manual) {
-        this.showToast('📶 目前離線，已標記待同步，恢復網路後將自動補傳');
-      }
-      return { ok: false, offline: true };
-    }
-
-    // 防止併發重複上傳：若上一筆仍在傳送中，排隊待其結束後再送最新快照
-    if (this.driveSyncInFlight) {
-      this.driveSyncQueued = true;
-      return { ok: false, queued: true };
-    }
-
-    const p = this.store.project;
-    if (!p) return { ok: false, skipped: true };
-
-    syncCheckLines(p);
-    syncBeams(p);
-
-    const projectName = String(p.name || (this.el.projectTitle && this.el.projectTitle.textContent) || '未命名空間').trim();
-    const projectJson = JSON.stringify(p, null, 2);
-    const dxfContent = generateDxf(p);
-
-    const payload = {
-      token: GAS_SECRET_TOKEN,
-      projectId: p.id,
-      projectName,
-      updatedAt: p.updatedAt || new Date().toISOString(),
-      projectJson,
-      dxfContent
-    };
-
-    this.driveSyncInFlight = true;
-    if (manual || fromReconnect) {
-      this.showToast('☁️ 同步至雲端中...');
-    }
-
-    try {
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify(payload)
-      });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
-      let data = null;
-      try {
-        data = await res.json();
-      } catch (_) {
-        data = { status: 'success' };
-      }
-      if (data && data.status === 'error') {
-        throw new Error(data.message || 'GAS 回傳錯誤');
-      }
-
-      this.setPendingDriveSync(false);
-      this.showToast(manual ? '✅ 已同步至 Google Drive' : '✅ 已自動備份至 Google Drive');
-      return { ok: true, data };
-    } catch (err) {
-      this.setPendingDriveSync(true);
-      console.warn('Google Drive 雲端同步暫時失敗（已標記待補傳）：', err);
-      if (manual) {
-        this.showToast(`⚠️ 雲端同步失敗（已排入離線補傳）：${err.message || '網路異常'}`);
-      }
-      return { ok: false, error: err };
-    } finally {
-      this.driveSyncInFlight = false;
-      if (this.driveSyncQueued) {
-        this.driveSyncQueued = false;
-        this.scheduleAutoDriveSync();
-      }
-    }
   }
 
   // ==================== 獨立柱 (S-COL) 彈窗 ====================

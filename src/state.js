@@ -248,7 +248,6 @@ export class MeasureStore {
     this.history = [];
     this.future = [];
     this.listeners = new Set();
-    this.onAfterSave = null;
 
     this.loadFromStorage();
   }
@@ -343,9 +342,6 @@ export class MeasureStore {
           projects: this.projects
         })
       );
-      if (typeof this.onAfterSave === 'function') {
-        this.onAfterSave(p);
-      }
     } catch (err) {
       console.warn('無法寫入 localStorage', err);
     }
