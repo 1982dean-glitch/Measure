@@ -1184,8 +1184,9 @@ export class MeasureCanvas {
     const ctx = this.ctx;
     if (!ctx || !this.width || !this.height) return;
 
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.save();
-    ctx.scale(this.dpr, this.dpr);
+    try {
 
     // 1. 背景
     ctx.fillStyle = '#0d131a';
@@ -1392,8 +1393,9 @@ export class MeasureCanvas {
         }
       }
     }
-
-    ctx.restore();
+    } finally {
+      ctx.restore();
+    }
   }
 
   drawGrid(ctx) {
@@ -2212,8 +2214,13 @@ export class MeasureCanvas {
     if (Array.isArray(this.dragSnapGuides) && this.dragSnapGuides.length > 0) {
       ctx.save();
       for (const g of this.dragSnapGuides) {
-        const a = worldToScreen(g.a, this.view);
-        const b = worldToScreen(g.b, this.view);
+        const p1 = g && (g.p1 || g.a);
+        const p2 = g && (g.p2 || g.b);
+        if (!p1 || !p2 || !Number.isFinite(p1.x) || !Number.isFinite(p1.y) || !Number.isFinite(p2.x) || !Number.isFinite(p2.y)) {
+          continue;
+        }
+        const a = worldToScreen(p1, this.view);
+        const b = worldToScreen(p2, this.view);
         ctx.beginPath();
         ctx.moveTo(a.x, a.y);
         ctx.lineTo(b.x, b.y);
