@@ -314,7 +314,9 @@ class MeasureApp {
       projectModal: document.getElementById('projectModal'),
       btnCloseProjectModal: document.getElementById('btnCloseProjectModal'),
       btnNewProject: document.getElementById('btnNewProject'),
-      btnLoadSample: document.getElementById('btnLoadSample'),
+      btnOpenManual: document.getElementById('btnOpenManual'),
+      manualModal: document.getElementById('manualModal'),
+      btnCloseManualModal: document.getElementById('btnCloseManualModal'),
       btnModalExportDxf: document.getElementById('btnModalExportDxf'),
       btnExportJson: document.getElementById('btnExportJson'),
       btnImportJson: document.getElementById('btnImportJson'),
@@ -519,6 +521,11 @@ class MeasureApp {
       }
       if (!this.el.checkListModal.classList.contains('hidden')) {
         this.el.checkListModal.classList.add('hidden');
+        if (depth === 0) this.pushBackGuard();
+        return;
+      }
+      if (!this.el.manualModal.classList.contains('hidden')) {
+        this.el.manualModal.classList.add('hidden');
         if (depth === 0) this.pushBackGuard();
         return;
       }
@@ -1305,11 +1312,14 @@ class MeasureApp {
       this.showToast('已建立新空間');
     });
 
-    this.el.btnLoadSample.addEventListener('click', () => {
-      this.store.loadSampleAsProject();
+    this.el.btnOpenManual.addEventListener('click', () => {
       this.el.projectModal.classList.add('hidden');
-      this.canvasCtrl.fitToContent();
-      this.showToast('已載入範例平面圖（含 45° 斜角與 2 條檢核線）');
+      this.el.manualModal.classList.remove('hidden');
+      if (this.pushBackGuard) this.pushBackGuard();
+    });
+    this.el.btnCloseManualModal.addEventListener('click', () => this.el.manualModal.classList.add('hidden'));
+    this.el.manualModal.addEventListener('click', (e) => {
+      if (e.target === this.el.manualModal) this.el.manualModal.classList.add('hidden');
     });
 
     this.el.btnModalExportDxf.addEventListener('click', () => {

@@ -550,6 +550,51 @@ input {
   color: #e0f2fe;
 }
 
+.action-tile.manual-tile {
+  border-color: #fbbf24;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.3), rgba(217, 119, 6, 0.22));
+  color: #fef3c7;
+  font-weight: 700;
+}
+
+.manual-body {
+  max-height: 64vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.manual-card {
+  background: rgba(15, 22, 31, 0.85);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 11px 13px;
+}
+
+.manual-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #fbbf24;
+  margin: 0 0 6px;
+}
+
+.manual-list {
+  margin: 0;
+  padding-left: 17px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: #cbd5e1;
+}
+
+.manual-list li {
+  margin-bottom: 4px;
+}
+
+.manual-list strong {
+  color: #f8fafc;
+}
+
 .scale-hud {
   pointer-events: none;
   background: rgba(13, 19, 26, 0.62);

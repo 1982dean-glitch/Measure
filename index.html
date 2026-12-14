@@ -789,7 +789,7 @@
 
       <div class="project-actions-grid">
         <button id="btnNewProject" class="action-tile" type="button">＋ 新增空白空間</button>
-        <button id="btnLoadSample" class="action-tile" type="button">載入範例平面</button>
+        <button id="btnOpenManual" class="action-tile manual-tile" type="button">📖 使用說明書</button>
         <button id="btnModalExportDxf" class="action-tile accent-tile" type="button">匯出 AutoCAD (.dxf)</button>
         <button id="btnExportJson" class="action-tile" type="button">匯出備份 (.json)</button>
         <button id="btnImportJson" class="action-tile" type="button">匯入專案 (.json)</button>
@@ -799,6 +799,58 @@
 
       <div class="section-divider">已儲存的空間</div>
       <div id="projectListContainer" class="item-list"></div>
+    </div>
+  </div>
+
+  <!-- Measure 使用說明書彈窗 -->
+  <div id="manualModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="sheet-card list-card">
+      <div class="sheet-header">
+        <div>
+          <h2 class="sheet-title">📖 Measure 使用說明書</h2>
+          <p class="sheet-subtitle">離線現場丈量 2D 平面圖 · 快速操作指南</p>
+        </div>
+        <button id="btnCloseManualModal" class="text-btn" type="button">關閉</button>
+      </div>
+
+      <div class="manual-body">
+        <div class="manual-card">
+          <h3 class="manual-title">一、單手畫布手勢（全模式統一）</h3>
+          <ul class="manual-list">
+            <li><strong>移動畫面</strong>：單指在空白處滑動。</li>
+            <li><strong>放大／縮小</strong>：空白處<strong>雙擊並按住上下滑</strong>（單手無段縮放，雙擊放手放大 1.5 倍），或用雙指捏合。</li>
+            <li><strong>新增起點／放物件</strong>：空白處<strong>長按 0.3 秒</strong>（震動提示）起筆畫線，或開啟放置家具／獨立柱彈窗。</li>
+            <li><strong>選取與編輯</strong>：<strong>點一下</strong>選取（底部浮出快捷列），<strong>再點一次</strong>開啟詳細編輯視窗。</li>
+          </ul>
+        </div>
+
+        <div class="manual-card">
+          <h3 class="manual-title">二、底部 4 顆主功能列</h3>
+          <ul class="manual-list">
+            <li><strong>╱ 畫牆線</strong>：按端點拉牆（自動角度吸附與閉合），支援加減運算、雙軌語音、牆厚偏心、矮牆高度、中段分支與門窗。</li>
+            <li><strong>🛋️ 家具</strong>：長按空白放置活動家具／固定櫃（含辦公桌、公文櫃等預設），拖曳自動靠牆／鄰近家具磁吸。</li>
+            <li><strong>🏛️ 結構 ▴</strong>：展開<strong>天花落差</strong>（CH/SH/FL）、<strong>獨立柱</strong>（方柱／圓柱 S-COL）與<strong>外露梁</strong>（S-BEAM）。</li>
+            <li><strong>☰ 檢核表</strong>：展開<strong>新增十字／對角線</strong>（誤差比對與三邊定位校正）與<strong>清單總表</strong>。</li>
+          </ul>
+        </div>
+
+        <div class="manual-card">
+          <h3 class="manual-title">三、選取快捷列與圖層</h3>
+          <ul class="manual-list">
+            <li><strong>🎛 參數·圖層</strong>：未選取時可設定角度、預設牆厚（12cm）、基準高程及 <strong>7 個圖層開關</strong>（純牆面／全開）。</li>
+            <li><strong>📍 距牆定位</strong>：選取家具／獨立柱後可輸入單牆或雙牆實測淨距精準定位。</li>
+            <li><strong>✥ 十字線平移</strong>：選取十字線後按住可上下／左右平行移動避開物件（牆角對角線維持鎖定）。</li>
+          </ul>
+        </div>
+
+        <div class="manual-card">
+          <h3 class="manual-title">四、現場錄音與 AutoCAD 匯出</h3>
+          <ul class="manual-list">
+            <li><strong>🎙️ 錄音記事</strong>：右上角一鍵離線錄音，支援圖面釘選圖釘與下載音檔備份。</li>
+            <li><strong>⬇ 匯出 DXF</strong>：左上角選單一鍵匯出標準 2D DXF（單位 cm），自動依建築慣例分好全部圖層並完整輸出。</li>
+          </ul>
+        </div>
+      </div>
     </div>
   </div>
 
