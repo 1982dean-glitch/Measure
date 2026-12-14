@@ -39,6 +39,7 @@ const DEFAULT_LAYERS = {
   beams: true,
   ceilings: true,
   columns: true,
+  refLines: true,
   movableFurniture: true,
   fixedFurniture: true,
   voicePins: true
@@ -54,6 +55,7 @@ class MeasureApp {
     this.wallDistCtx = null;
     this.groupPickMode = false;
     this.groupPickGroupId = null;
+    this.groupBypassMode = false;
     this.layerVisibility = this.loadLayerVisibilityPref();
     this.toastTimer = null;
 
@@ -115,6 +117,7 @@ class MeasureApp {
       btnQuickMirrorFurn: document.getElementById('btnQuickMirrorFurn'),
       btnQuickDupFurn: document.getElementById('btnQuickDupFurn'),
       btnQuickGroupFurn: document.getElementById('btnQuickGroupFurn'),
+      btnQuickBypassGroup: document.getElementById('btnQuickBypassGroup'),
       btnQuickUngroupFurn: document.getElementById('btnQuickUngroupFurn'),
       btnQuickEditFurn: document.getElementById('btnQuickEditFurn'),
       btnQuickCloseSel2: document.getElementById('btnQuickCloseSel2'),
@@ -126,6 +129,7 @@ class MeasureApp {
       checkQuickActions: document.getElementById('checkQuickActions'),
       btnQuickMoveCheck: document.getElementById('btnQuickMoveCheck'),
       btnQuickEditCheck: document.getElementById('btnQuickEditCheck'),
+      btnQuickDelRef: document.getElementById('btnQuickDelRef'),
       btnQuickCloseSel4: document.getElementById('btnQuickCloseSel4'),
       paramDrawerPanel: document.getElementById('paramDrawerPanel'),
       btnCloseParamDrawer: document.getElementById('btnCloseParamDrawer'),
@@ -146,6 +150,8 @@ class MeasureApp {
       btnSubBeam: document.getElementById('btnSubBeam'),
       checkMenuPanel: document.getElementById('checkMenuPanel'),
       btnMenuAddCheck: document.getElementById('btnMenuAddCheck'),
+      btnMenuAddRefLine: document.getElementById('btnMenuAddRefLine'),
+      btnMenuClearRefLines: document.getElementById('btnMenuClearRefLines'),
       btnMenuOpenList: document.getElementById('btnMenuOpenList'),
       scaleLabel: document.getElementById('scaleLabel'),
       scaleBar: document.getElementById('scaleBar'),
@@ -411,6 +417,7 @@ class MeasureApp {
         this.openColumnModalForEdit(col);
       },
       isGroupPickMode: () => this.groupPickMode,
+      isGroupBypassMode: () => this.groupBypassMode,
       onToggleGroupMember: (kind, id) => {
         this.toggleGroupMemberPick(kind, id);
       },
@@ -626,7 +633,7 @@ class MeasureApp {
       if (this.store.selectedColumnId) {
         const col = (this.store.project.extensions.columns || []).find((x) => x.id === this.store.selectedColumnId);
         if (!col) return;
-        if (col.groupId && this.store.getGroupMembers(col.groupId).length > 1) {
+        if (col.groupId && !this.groupBypassMode && this.store.getGroupMembers(col.groupId).length > 1) {
           this.store.rotateGroup(col.groupId, 45);
           this.showToast('已旋轉整組物件 45°');
           return;
@@ -639,7 +646,7 @@ class MeasureApp {
       }
       const f = (this.store.project.extensions.furniture || []).find((x) => x.id === this.store.selectedFurnitureId);
       if (!f) return;
-      if (f.groupId && this.store.getGroupMembers(f.groupId).length > 1) {
+      if (f.groupId && !this.groupBypassMode && this.store.getGroupMembers(f.groupId).length > 1) {
         this.store.rotateGroup(f.groupId, 45);
         this.showToast('已旋轉整組物件 45°');
         return;
@@ -651,7 +658,7 @@ class MeasureApp {
     this.el.btnQuickMirrorFurn.addEventListener('click', () => {
       if (this.store.selectedColumnId) {
         const col = (this.store.project.extensions.columns || []).find((x) => x.id === this.store.selectedColumnId);
-        if (col && col.groupId && this.store.getGroupMembers(col.groupId).length > 1) {
+        if (col && col.groupId && !this.groupBypassMode && this.store.getGroupMembers(col.groupId).length > 1) {
           this.store.mirrorGroup(col.groupId);
           this.showToast('已鏡射整組物件');
           return;
@@ -663,7 +670,7 @@ class MeasureApp {
       }
       const fId = this.store.selectedFurnitureId;
       const f = (this.store.project.extensions.furniture || []).find((x) => x.id === fId);
-      if (f && f.groupId && this.store.getGroupMembers(f.groupId).length > 1) {
+      if (f && f.groupId && !this.groupBypassMode && this.store.getGroupMembers(f.groupId).length > 1) {
         this.store.mirrorGroup(f.groupId);
         this.showToast('已鏡射整組物件');
         return;
@@ -675,7 +682,7 @@ class MeasureApp {
     this.el.btnQuickDupFurn.addEventListener('click', () => {
       if (this.store.selectedColumnId) {
         const col = (this.store.project.extensions.columns || []).find((x) => x.id === this.store.selectedColumnId);
-        if (col && col.groupId && this.store.getGroupMembers(col.groupId).length > 1) {
+        if (col && col.groupId && !this.groupBypassMode && this.store.getGroupMembers(col.groupId).length > 1) {
           const res = this.store.duplicateGroup(col.groupId, 35);
           if (res) this.showToast(`已複製整組 (${res.count} 件物件)`);
           return;
@@ -687,7 +694,7 @@ class MeasureApp {
       const fId = this.store.selectedFurnitureId;
       if (!fId) return;
       const f = (this.store.project.extensions.furniture || []).find((x) => x.id === fId);
-      if (f && f.groupId && this.store.getGroupMembers(f.groupId).length > 1) {
+      if (f && f.groupId && !this.groupBypassMode && this.store.getGroupMembers(f.groupId).length > 1) {
         const res = this.store.duplicateGroup(f.groupId, 35);
         if (res) this.showToast(`已複製整組 (${res.count} 件物件)`);
         return;
@@ -720,6 +727,15 @@ class MeasureApp {
       this.groupPickGroupId = gid;
       this.syncUi();
       this.showToast('編組模式：請點選其他家具或柱子加入群組，完成後點「✓ 完成」');
+    });
+    this.el.btnQuickBypassGroup.addEventListener('click', () => {
+      this.groupBypassMode = !this.groupBypassMode;
+      this.syncUi();
+      this.showToast(
+        this.groupBypassMode
+          ? '🔓 已暫時打開群組：可單獨移動或編輯內部單一物件'
+          : '🔒 已恢復群組連動'
+      );
     });
     this.el.btnQuickUngroupFurn.addEventListener('click', () => {
       const p = this.store.project;
@@ -768,6 +784,12 @@ class MeasureApp {
     this.el.btnQuickEditCheck.addEventListener('click', () => {
       const cl = (this.store.project.checkLines || []).find((c) => c.id === this.store.selectedCheckLineId);
       if (cl) this.openKeypadForEditCheckLine(cl);
+    });
+    this.el.btnQuickDelRef.addEventListener('click', () => {
+      if (this.store.selectedRefLineId) {
+        this.store.deleteRefLine(this.store.selectedRefLineId);
+        this.showToast('已刪除參考線');
+      }
     });
     [
       this.el.btnQuickCloseSel1,
@@ -1218,6 +1240,16 @@ class MeasureApp {
       this.setMode('check');
       this.showToast('十字檢核：拖曳節點/牆線立即拉線，滑動空白＝平移、長按＝自由起點');
     });
+    this.el.btnMenuAddRefLine.addEventListener('click', () => {
+      this.closeFloatingPanels();
+      this.setMode('ref_line');
+      this.showToast('輔助參考線 (REF)：按端點/牆線立即拉線，空白滑動＝平移、長按＝自由起點');
+    });
+    this.el.btnMenuClearRefLines.addEventListener('click', () => {
+      this.closeFloatingPanels();
+      this.store.clearRefLines();
+      this.showToast('已清除全部輔助參考線');
+    });
     this.el.btnMenuOpenList.addEventListener('click', () => {
       this.closeFloatingPanels();
       this.openCheckListModal();
@@ -1465,6 +1497,8 @@ class MeasureApp {
       this.updateLayerVisibility({ ceilings: true });
     } else if (mode === 'column' && !this.layerVisibility.columns) {
       this.updateLayerVisibility({ columns: true });
+    } else if (mode === 'ref_line' && !this.layerVisibility.refLines) {
+      this.updateLayerVisibility({ refLines: true });
     } else if (mode === 'furniture' && (!this.layerVisibility.movableFurniture || !this.layerVisibility.fixedFurniture)) {
       this.updateLayerVisibility({ movableFurniture: true, fixedFurniture: true });
     } else if (mode === 'voice_pin' && !this.layerVisibility.voicePins) {
@@ -1483,6 +1517,7 @@ class MeasureApp {
           beams: parsed.beams !== false,
           ceilings: parsed.ceilings !== false,
           columns: parsed.columns !== false,
+          refLines: parsed.refLines !== false,
           movableFurniture: parsed.movableFurniture !== false,
           fixedFurniture: parsed.fixedFurniture !== false,
           voicePins: parsed.voicePins !== false
@@ -1513,6 +1548,7 @@ class MeasureApp {
       beams: v,
       ceilings: v,
       columns: v,
+      refLines: v,
       movableFurniture: v,
       fixedFurniture: v,
       voicePins: v
@@ -1600,6 +1636,9 @@ class MeasureApp {
     const selCheck = this.store.selectedCheckLineId
       ? (p.checkLines || []).find((c) => c.id === this.store.selectedCheckLineId)
       : null;
+    const selRef = this.store.selectedRefLineId
+      ? ((p.extensions && p.extensions.refLines) || []).find((r) => r.id === this.store.selectedRefLineId)
+      : null;
     let selOp = null;
     if (this.store.selectedOpening) {
       const oSeg = p.segments.find((s) => s.id === this.store.selectedOpening.segmentId);
@@ -1609,13 +1648,13 @@ class MeasureApp {
       if (oSeg && oItem) selOp = oItem;
     }
 
-    const hasQuickSelection = Boolean(selSeg || selFurn || selCol || selOp || selCheck);
+    const hasQuickSelection = Boolean(selSeg || selFurn || selCol || selOp || selCheck || selRef);
     this.el.btnParamDrawer.classList.toggle('hidden', hasQuickSelection);
     this.el.selectionQuickBar.classList.toggle('hidden', !hasQuickSelection);
     this.el.segQuickActions.classList.toggle('hidden', !selSeg);
     this.el.furnQuickActions.classList.toggle('hidden', !(selFurn || selCol));
     this.el.openingQuickActions.classList.toggle('hidden', !selOp);
-    this.el.checkQuickActions.classList.toggle('hidden', !selCheck);
+    this.el.checkQuickActions.classList.toggle('hidden', !(selCheck || selRef));
 
     if (selSeg) {
       const curSide = selSeg.wall && selSeg.wall.thicknessCm > 0 ? (selSeg.wall.offsetSide || 'right') : null;
@@ -1626,11 +1665,14 @@ class MeasureApp {
       const activeItem = selCol || selFurn;
       const grpCount = activeItem.groupId ? this.store.getGroupMembers(activeItem.groupId).length : 0;
       const isMultiGroup = grpCount > 1;
-      const isCircleOnly = Boolean(selCol && selCol.shape === 'circle' && !isMultiGroup);
+      const isCircleOnly = Boolean(selCol && selCol.shape === 'circle' && (!isMultiGroup || this.groupBypassMode));
       this.el.btnQuickRotFurn.classList.toggle('hidden', isCircleOnly);
       this.el.btnQuickMirrorFurn.classList.toggle('hidden', isCircleOnly);
       this.el.btnQuickGroupFurn.classList.toggle('active', this.groupPickMode);
       this.el.btnQuickGroupFurn.textContent = this.groupPickMode ? '✓ 完成' : isMultiGroup ? `⊕ 組(${grpCount})` : '⊕ 編組';
+      this.el.btnQuickBypassGroup.classList.toggle('hidden', !isMultiGroup);
+      this.el.btnQuickBypassGroup.classList.toggle('active', this.groupBypassMode);
+      this.el.btnQuickBypassGroup.textContent = this.groupBypassMode ? '🔒 群組' : '🔓 單選';
       this.el.btnQuickUngroupFurn.classList.toggle('hidden', !isMultiGroup);
     } else if (selOp) {
       const isDoor = selOp.kind === 'door';
@@ -1639,6 +1681,17 @@ class MeasureApp {
     } else if (selCheck) {
       const shiftable = canShiftCheckLine(selCheck);
       this.el.btnQuickMoveCheck.classList.toggle('hidden', !shiftable);
+      this.el.btnQuickEditCheck.classList.remove('hidden');
+      this.el.btnQuickDelRef.classList.add('hidden');
+    } else if (selRef) {
+      this.el.btnQuickMoveCheck.classList.remove('hidden');
+      this.el.btnQuickEditCheck.classList.add('hidden');
+      this.el.btnQuickDelRef.classList.remove('hidden');
+    }
+
+    const refLinesCount = ((p.extensions && p.extensions.refLines) || []).length;
+    if (this.el.btnMenuClearRefLines) {
+      this.el.btnMenuClearRefLines.classList.toggle('hidden', refLinesCount === 0);
     }
 
     this.renderLayerModalUi();
@@ -3997,6 +4050,7 @@ class MeasureApp {
     const gid = this.groupPickGroupId;
     this.groupPickMode = false;
     this.groupPickGroupId = null;
+    this.groupBypassMode = false;
     if (gid && this.store.getGroupMembers(gid).length <= 1) {
       // 若只剩單一物件則自動清除無意義的群組標籤
       const members = this.store.getGroupMembers(gid);

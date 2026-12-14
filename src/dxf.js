@@ -131,6 +131,7 @@ export function generateDxf(project) {
     { name: 'A-CABN', color: 40, ltype: 'CONTINUOUS' },
     { name: 'A-DIM', color: 2, ltype: 'CONTINUOUS' },
     { name: 'A-CHECK', color: 4, ltype: 'DASHED' },
+    { name: 'REF', color: 8, ltype: 'DASHED' },
     { name: 'A-NOTE', color: 8, ltype: 'CONTINUOUS' }
   ];
 
@@ -541,6 +542,21 @@ export function generateDxf(project) {
       const offDist = labelH * 1.4;
       emitText('A-NOTE', col.x + Math.sin(rad) * offDist, col.y - Math.cos(rad) * offDist, labelH * 0.9, cleanNote, deg);
     }
+  });
+
+  // 5.8 輔助參考線（REF 圖層）
+  const refLines = (project.extensions && project.extensions.refLines) || [];
+  refLines.forEach((rl) => {
+    if (!rl || !rl.p1 || !rl.p2) return;
+    out += pair(0, 'LINE');
+    out += pair(8, 'REF');
+    out += pair(6, 'DASHED');
+    out += pair(10, fmtCoord(rl.p1.x));
+    out += pair(20, fmtCoord(rl.p1.y));
+    out += pair(30, '0.000000');
+    out += pair(11, fmtCoord(rl.p2.x));
+    out += pair(21, fmtCoord(rl.p2.y));
+    out += pair(31, '0.000000');
   });
 
   // 6. 現場錄音圖釘參考標記（A-NOTE，方便於圖面核對現場錄音位置）

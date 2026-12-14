@@ -63,6 +63,7 @@ export class MeasureCanvas {
       beams: true,
       ceilings: true,
       columns: true,
+      refLines: true,
       movableFurniture: true,
       fixedFurniture: true,
       voicePins: true
@@ -127,6 +128,7 @@ export class MeasureCanvas {
         st.kind === 'draw' ||
         st.kind === 'check' ||
         st.kind === 'beam' ||
+        st.kind === 'ref_line' ||
         st.kind === 'ceiling_zone';
       if (!canEdgePan || !st.currentScreen) return;
 
@@ -413,6 +415,25 @@ export class MeasureCanvas {
       }
     }
 
+    if (this.store.selectedRefLineId && this.layerVisibility.refLines) {
+      const rl = ((project.extensions && project.extensions.refLines) || []).find(
+        (r) => r.id === this.store.selectedRefLineId
+      );
+      if (rl && this.distPointToSegmentPx(worldPt, rl.p1, rl.p2) <= 22) {
+        this.dragState = {
+          kind: 'drag-refline',
+          pointerId: e.pointerId,
+          downScreen: pt,
+          moved: false,
+          refLineId: rl.id,
+          lastWorld: worldPt,
+          historyPushed: false
+        };
+        this.render();
+        return;
+      }
+    }
+
     if (this.mode === 'draw') {
       // 方案二：按住既有端點立即拉出新牆；空白處滑動則為單指平移，長按空白 0.3s 才起筆另建新牆
       const nearNode = findNearestNode(worldPt, project, this.view, NODE_DRAW_HIT_RADIUS_PX);
@@ -478,7 +499,7 @@ export class MeasureCanvas {
       return;
     }
 
-    if (this.mode === 'check' || this.mode === 'beam') {
+    if (this.mode === 'check' || this.mode === 'beam' || this.mode === 'ref_line') {
       // 統一單手手勢：按在端點或牆線上立即起筆；空白處滑動＝平移，長按 0.3s＝自由起筆
       const nearNode = findNearestNode(worldPt, project, this.view, 30);
       const nearSeg = nearNode ? null : findNearestSegment(worldPt, project, this.view, 24);
@@ -803,7 +824,8 @@ export class MeasureCanvas {
           nextX = snapped.x;
           nextY = snapped.y;
           this.dragSnapGuides = snapped.guides || [];
-          if (item.groupId) {
+          const bypassGroup = Boolean(this.cb && this.cb.isGroupBypassMode && this.cb.isGroupBypassMode());
+          if (item.groupId && !bypassGroup) {
             this.store.moveGroup(item.groupId, nextX - item.x, nextY - item.y, { recordHistory: false });
           } else {
             this.store.updateFurniture(
@@ -847,7 +869,8 @@ export class MeasureCanvas {
           nextX = snapped.x;
           nextY = snapped.y;
           this.dragSnapGuides = snapped.guides || [];
-          if (item.groupId) {
+          const bypassGroup = Boolean(this.cb && this.cb.isGroupBypassMode && this.cb.isGroupBypassMode());
+          if (item.groupId && !bypassGroup) {
             this.store.moveGroup(item.groupId, nextX - item.x, nextY - item.y, { recordHistory: false });
           } else {
             this.store.updateColumn(
@@ -892,6 +915,23 @@ export class MeasureCanvas {
           );
           this.render();
         }
+      }
+      return;
+    }
+
+    if (this.dragState.kind === 'drag-refline') {
+      if (dragDistPx > 8) this.dragState.moved = true;
+      if (this.dragState.moved) {
+        if (!this.dragState.historyPushed) {
+          this.store.pushHistory();
+          this.dragState.historyPushed = true;
+        }
+        const curWorld = screenToWorld(pt, this.view);
+        const dx = curWorld.x - this.dragState.lastWorld.x;
+        const dy = curWorld.y - this.dragState.lastWorld.y;
+        this.dragState.lastWorld = curWorld;
+        this.store.moveRefLine(this.dragState.refLineId, dx, dy, { recordHistory: false });
+        this.render();
       }
       return;
     }
@@ -967,13 +1007,13 @@ export class MeasureCanvas {
       return true;
     }
 
-    if (this.dragState.kind === 'check' || this.dragState.kind === 'beam') {
+    if (this.dragState.kind === 'check' || this.dragState.kind === 'beam' || this.dragState.kind === 'ref_line') {
       const aimedPt = { x: pt.x, y: pt.y + touchOffsetY };
       const worldPt = screenToWorld(aimedPt, this.view);
       const angleSnap = project.settings.angleSnapDeg;
       let endSnap = snapCheckEndpoint(worldPt, project, this.view, this.dragState.startSnap.anchor, angleSnap);
 
-      if (this.dragState.kind === 'beam' && endSnap.snapKind === 'free' && angleSnap > 0) {
+      if ((this.dragState.kind === 'beam' || this.dragState.kind === 'ref_line') && endSnap.snapKind === 'free' && angleSnap > 0) {
         const s = this.dragState.startSnap.anchor;
         const rawLen = Math.hypot(worldPt.x - s.x, worldPt.y - s.y);
         const rawDeg = radToDeg(Math.atan2(worldPt.y - s.y, worldPt.x - s.x));
@@ -1089,6 +1129,13 @@ export class MeasureCanvas {
           lengthCm: state.previewLengthCm
         });
       }
+    } else if (state.kind === 'ref_line' && state.previewLengthCm > 0.2) {
+      if (this.cb && this.cb.onFinishDrawRefLine) {
+        this.cb.onFinishDrawRefLine({
+          p1: state.startSnap.anchor,
+          p2: state.endSnap.anchor
+        });
+      }
     } else if (state.kind === 'ceiling_zone' && state.rect.widthCm >= 5 && state.rect.depthCm >= 5) {
       if (this.cb && this.cb.onFinishDrawCeilingZone) {
         this.cb.onFinishDrawCeilingZone(state.rect);
@@ -1194,6 +1241,25 @@ export class MeasureCanvas {
     }
 
     // 6. 畫線模式中點既有節點：快速切換接續起點（方便分支畫隔間）
+    if (this.store.selectedRefLineId && this.layerVisibility.refLines) {
+      const rl = ((project.extensions && project.extensions.refLines) || []).find(
+        (r) => r.id === this.store.selectedRefLineId
+      );
+      if (rl && this.distPointToSegmentPx(worldPt, rl.p1, rl.p2) <= 22) {
+        this.dragState = {
+          kind: 'drag-refline',
+          pointerId: e.pointerId,
+          downScreen: pt,
+          moved: false,
+          refLineId: rl.id,
+          lastWorld: worldPt,
+          historyPushed: false
+        };
+        this.render();
+        return;
+      }
+    }
+
     if (this.mode === 'draw') {
       const hitNode = findNearestNode(worldPt, project, this.view, 22);
       if (hitNode) {
@@ -1274,6 +1340,24 @@ export class MeasureCanvas {
       }
     }
 
+    // 9b. 檢查是否點到輔助參考線 (REF)
+    if (this.layerVisibility.refLines) {
+      const refLines = (project.extensions && project.extensions.refLines) || [];
+      let hitRef = null;
+      let bestDist = 20;
+      for (const rl of refLines) {
+        const d = this.distPointToSegmentPx(worldPt, rl.p1, rl.p2);
+        if (d <= bestDist) {
+          bestDist = d;
+          hitRef = rl;
+        }
+      }
+      if (hitRef) {
+        this.store.selectRefLine(hitRef.id);
+        return true;
+      }
+    }
+
     // 10. 點空白處一律只取消選取（回傳 false 以保留 Google Maps 雙擊按住單指縮放手勢；家具／獨立柱改由長按 0.3s 放置）
     this.store.clearSelections();
     return false;
@@ -1313,16 +1397,19 @@ export class MeasureCanvas {
       }
     }
 
-    // 計算目前選取物件所屬的群組 ID，同群組成員一併高亮顯示
+    // 計算目前選取物件所屬的群組 ID（若開啟暫時單選模式則不高亮其他成員）
     const furnitureList = (project.extensions && project.extensions.furniture) || [];
     const columnList = (project.extensions && project.extensions.columns) || [];
+    const bypassGroup = Boolean(this.cb && this.cb.isGroupBypassMode && this.cb.isGroupBypassMode());
     let activeGroupId = null;
-    if (this.store.selectedFurnitureId) {
-      const sf = furnitureList.find((x) => x.id === this.store.selectedFurnitureId);
-      if (sf && sf.groupId) activeGroupId = sf.groupId;
-    } else if (this.store.selectedColumnId) {
-      const sc = columnList.find((x) => x.id === this.store.selectedColumnId);
-      if (sc && sc.groupId) activeGroupId = sc.groupId;
+    if (!bypassGroup) {
+      if (this.store.selectedFurnitureId) {
+        const sf = furnitureList.find((x) => x.id === this.store.selectedFurnitureId);
+        if (sf && sf.groupId) activeGroupId = sf.groupId;
+      } else if (this.store.selectedColumnId) {
+        const sc = columnList.find((x) => x.id === this.store.selectedColumnId);
+        if (sc && sc.groupId) activeGroupId = sc.groupId;
+      }
     }
 
     // 3c. 繪製簡易家具／固定櫃體（依活動家具 / 固定櫃開關獨立隱顯）
@@ -1424,6 +1511,15 @@ export class MeasureCanvas {
       }
     }
 
+    // 5c. 繪製輔助參考線（REF 灰色點虛線）
+    if (this.layerVisibility.refLines) {
+      const refLines = (project.extensions && project.extensions.refLines) || [];
+      for (const rl of refLines) {
+        const isSelected = rl.id === this.store.selectedRefLineId;
+        this.drawRefLineItem(ctx, rl, isSelected);
+      }
+    }
+
     // 6. 繪製節點與啟用接續點光環
     for (const node of project.nodes) {
       const sp = worldToScreen(node, this.view);
@@ -1497,6 +1593,8 @@ export class MeasureCanvas {
           this.drawCheckPreview(ctx, this.dragState);
         } else if (this.dragState.kind === 'beam') {
           this.drawBeamPreview(ctx, this.dragState);
+        } else if (this.dragState.kind === 'ref_line') {
+          this.drawRefLinePreview(ctx, this.dragState);
         } else if (this.dragState.kind === 'ceiling_zone') {
           this.drawCeilingZonePreview(ctx, this.dragState);
         } else if (this.dragState.kind === 'place-furniture') {
@@ -2098,6 +2196,62 @@ export class MeasureCanvas {
 
     const info = `外露梁 · 長 ${formatCm(state.previewLengthCm)} cm (${state.endSnap.label})`;
     this.drawFloatingTag(ctx, s2.x, s2.y - 26, info, '#60a5fa');
+    ctx.restore();
+  }
+
+  distPointToSegmentPx(worldPt, p1, p2) {
+    const sp = worldToScreen(worldPt, this.view);
+    const s1 = worldToScreen(p1, this.view);
+    const s2 = worldToScreen(p2, this.view);
+    const vx = s2.x - s1.x;
+    const vy = s2.y - s1.y;
+    const lenSq = vx * vx + vy * vy;
+    if (lenSq < 1e-6) return Math.hypot(sp.x - s1.x, sp.y - s1.y);
+    const t = Math.max(0, Math.min(1, ((sp.x - s1.x) * vx + (sp.y - s1.y) * vy) / lenSq));
+    return Math.hypot(sp.x - (s1.x + vx * t), sp.y - (s1.y + vy * t));
+  }
+
+  drawRefLineItem(ctx, rl, isSelected) {
+    const s1 = worldToScreen(rl.p1, this.view);
+    const s2 = worldToScreen(rl.p2, this.view);
+    const screenLen = Math.hypot(s2.x - s1.x, s2.y - s1.y);
+    const color = isSelected ? '#38bdf8' : 'rgba(148, 163, 184, 0.78)';
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.setLineDash([4, 4]);
+    ctx.moveTo(s1.x, s1.y);
+    ctx.lineTo(s2.x, s2.y);
+    ctx.lineWidth = isSelected ? 2.2 : 1.3;
+    ctx.strokeStyle = color;
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    if (isSelected || screenLen >= 60) {
+      const lenCm = distance(rl.p1, rl.p2);
+      this.drawAlignedPillLabel(ctx, s1, s2, `REF ${formatCm(lenCm)}`, {
+        offsetPx: -12,
+        bg: 'rgba(13, 19, 26, 0.84)',
+        border: color,
+        fg: isSelected ? '#bae6fd' : '#cbd5e1'
+      });
+    }
+    ctx.restore();
+  }
+
+  drawRefLinePreview(ctx, state) {
+    const s1 = worldToScreen(state.startSnap.anchor, this.view);
+    const s2 = worldToScreen(state.endSnap.anchor, this.view);
+    ctx.save();
+    ctx.beginPath();
+    ctx.setLineDash([4, 4]);
+    ctx.moveTo(s1.x, s1.y);
+    ctx.lineTo(s2.x, s2.y);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#94a3b8';
+    ctx.stroke();
+    ctx.setLineDash([]);
+    this.drawFloatingTag(ctx, s2.x, s2.y - 26, `參考線 · ${formatCm(state.previewLengthCm)} cm (${state.endSnap.label})`, '#cbd5e1');
     ctx.restore();
   }
 

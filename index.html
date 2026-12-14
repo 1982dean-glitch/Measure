@@ -56,9 +56,11 @@
         <button id="btnSubBeam" class="submode-pill active" type="button">═ 外露梁</button>
       </div>
 
-      <!-- 底部「檢核表」展開選單（新增十字/對角線 + 開啟清單總表） -->
+      <!-- 底部「檢核表」展開選單（新增十字/對角線 + 參考線 + 開啟清單總表） -->
       <div id="checkMenuPanel" class="popover-panel check-menu-panel hidden">
         <button id="btnMenuAddCheck" class="popover-menu-btn accent-menu-btn" type="button">✛ 新增十字 / 對角線</button>
+        <button id="btnMenuAddRefLine" class="popover-menu-btn" type="button">┆ 新增輔助參考線 (REF)</button>
+        <button id="btnMenuClearRefLines" class="popover-menu-btn hidden" type="button">✕ 清除全部參考線</button>
         <button id="btnMenuOpenList" class="popover-menu-btn" type="button">☰ 開啟清單總表</button>
       </div>
 
@@ -93,6 +95,9 @@
           </button>
           <button class="layer-toggle-chip active" type="button" data-layer="columns">
             <span>🏛️ 獨立柱</span><span class="layer-chip-mark">✓</span>
+          </button>
+          <button class="layer-toggle-chip active" type="button" data-layer="refLines">
+            <span>┆ 參考線</span><span class="layer-chip-mark">✓</span>
           </button>
           <button class="layer-toggle-chip active" type="button" data-layer="movableFurniture">
             <span>🛋️ 活動家具</span><span class="layer-chip-mark">✓</span>
@@ -132,6 +137,7 @@
             <button id="btnQuickMirrorFurn" class="quick-chip-btn" type="button">⇄ 鏡射</button>
             <button id="btnQuickDupFurn" class="quick-chip-btn" type="button">⧉ 複製</button>
             <button id="btnQuickGroupFurn" class="quick-chip-btn" type="button" title="將多個家具或柱子綁定為同一群組">⊕ 編組</button>
+            <button id="btnQuickBypassGroup" class="quick-chip-btn hidden" type="button" title="暫時打開群組單獨編輯內部物件">🔓 單選</button>
             <button id="btnQuickUngroupFurn" class="quick-chip-btn hidden" type="button" title="解除此群組綁定">⊖ 解散</button>
             <button id="btnQuickEditFurn" class="quick-chip-btn accent" type="button">✎ 編輯</button>
             <button id="btnQuickCloseSel2" class="quick-chip-btn muted" type="button" aria-label="取消選取">✕</button>
@@ -145,10 +151,11 @@
             <button id="btnQuickCloseSel3" class="quick-chip-btn muted" type="button" aria-label="取消選取">✕</button>
           </div>
 
-          <!-- 選取十字檢核線：平行平移提示 / 編輯 -->
+          <!-- 選取十字檢核線 / 輔助參考線：平行平移提示 / 編輯 / 刪除 -->
           <div id="checkQuickActions" class="quick-group hidden">
             <button id="btnQuickMoveCheck" class="quick-chip-btn" type="button" title="按住高亮十字線可沿垂直或水平方向平移">✥ 平移</button>
             <button id="btnQuickEditCheck" class="quick-chip-btn accent" type="button">✎ 編輯</button>
+            <button id="btnQuickDelRef" class="quick-chip-btn danger hidden" type="button">🗑 刪除</button>
             <button id="btnQuickCloseSel4" class="quick-chip-btn muted" type="button" aria-label="取消選取">✕</button>
           </div>
         </div>

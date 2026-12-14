@@ -64,6 +64,7 @@ export function createEmptyProject(name = '新丈量空間') {
       ceilings: [],
       beams: [],
       columns: [],
+      refLines: [],
       voiceNotes: []
     }
   };
@@ -243,6 +244,7 @@ export class MeasureStore {
     this.selectedCeilingZoneId = null;
     this.selectedFurnitureId = null;
     this.selectedColumnId = null;
+    this.selectedRefLineId = null;
     this.selectedVoiceNoteId = null;
     this.selectedOpening = null;
     this.history = [];
@@ -326,6 +328,7 @@ export class MeasureStore {
         ceilings: Array.isArray(rawExt.ceilings) ? rawExt.ceilings : [],
         beams: Array.isArray(rawExt.beams) ? rawExt.beams : [],
         columns: Array.isArray(rawExt.columns) ? rawExt.columns : [],
+        refLines: Array.isArray(rawExt.refLines) ? rawExt.refLines : [],
         voiceNotes: Array.isArray(rawExt.voiceNotes) ? rawExt.voiceNotes : []
       }
     };
@@ -383,6 +386,7 @@ export class MeasureStore {
     this.selectedCeilingZoneId = null;
     this.selectedFurnitureId = null;
     this.selectedColumnId = null;
+    this.selectedRefLineId = null;
     this.selectedVoiceNoteId = null;
     this.selectedOpening = null;
     this.saveToStorage();
@@ -407,6 +411,7 @@ export class MeasureStore {
     this.selectedCeilingZoneId = null;
     this.selectedFurnitureId = null;
     this.selectedColumnId = null;
+    this.selectedRefLineId = null;
     this.selectedVoiceNoteId = null;
     this.selectedOpening = null;
     this.saveToStorage();
@@ -558,6 +563,7 @@ export class MeasureStore {
         this.selectedCeilingZoneId ||
         this.selectedFurnitureId ||
         this.selectedColumnId ||
+        this.selectedRefLineId ||
         this.selectedVoiceNoteId ||
         this.selectedOpening
     );
@@ -567,6 +573,7 @@ export class MeasureStore {
     this.selectedCeilingZoneId = null;
     this.selectedFurnitureId = null;
     this.selectedColumnId = null;
+    this.selectedRefLineId = null;
     this.selectedVoiceNoteId = null;
     this.selectedOpening = null;
     if (notify && hadAny) this.notify();
@@ -593,6 +600,62 @@ export class MeasureStore {
   selectCheckLine(checkLineId) {
     this.clearSelections({ notify: false });
     this.selectedCheckLineId = checkLineId;
+    this.notify();
+  }
+
+  selectRefLine(refLineId) {
+    this.clearSelections({ notify: false });
+    this.selectedRefLineId = refLineId;
+    this.notify();
+  }
+
+  addRefLine({ p1, p2 }) {
+    if (!p1 || !p2) return null;
+    this.pushHistory();
+    const p = this.project;
+    if (!Array.isArray(p.extensions.refLines)) p.extensions.refLines = [];
+    const item = {
+      id: makeId('ref'),
+      p1: { x: round1(p1.x), y: round1(p1.y) },
+      p2: { x: round1(p2.x), y: round1(p2.y) },
+      layer: 'REF'
+    };
+    p.extensions.refLines.push(item);
+    this.clearSelections({ notify: false });
+    this.selectedRefLineId = item.id;
+    this.saveToStorage();
+    this.notify();
+    return item;
+  }
+
+  moveRefLine(refLineId, dx, dy, { recordHistory = false } = {}) {
+    const p = this.project;
+    const item = (p.extensions.refLines || []).find((r) => r.id === refLineId);
+    if (!item) return false;
+    if (recordHistory) this.pushHistory();
+    item.p1 = { x: round1(item.p1.x + dx), y: round1(item.p1.y + dy) };
+    item.p2 = { x: round1(item.p2.x + dx), y: round1(item.p2.y + dy) };
+    this.saveToStorage();
+    this.notify();
+    return true;
+  }
+
+  deleteRefLine(refLineId) {
+    this.pushHistory();
+    const p = this.project;
+    p.extensions.refLines = (p.extensions.refLines || []).filter((r) => r.id !== refLineId);
+    if (this.selectedRefLineId === refLineId) this.selectedRefLineId = null;
+    this.saveToStorage();
+    this.notify();
+  }
+
+  clearRefLines() {
+    const p = this.project;
+    if (!p.extensions.refLines || p.extensions.refLines.length === 0) return;
+    this.pushHistory();
+    p.extensions.refLines = [];
+    this.selectedRefLineId = null;
+    this.saveToStorage();
     this.notify();
   }
 
@@ -1664,6 +1727,7 @@ export class MeasureStore {
     this.selectedCeilingZoneId = null;
     this.selectedFurnitureId = null;
     this.selectedColumnId = null;
+    this.selectedRefLineId = null;
     this.selectedVoiceNoteId = null;
     this.selectedOpening = null;
     this.restoreActiveNode();
@@ -1724,6 +1788,7 @@ export class MeasureStore {
     this.selectedCeilingZoneId = null;
     this.selectedFurnitureId = null;
     this.selectedColumnId = null;
+    this.selectedRefLineId = null;
     this.selectedVoiceNoteId = null;
     this.selectedOpening = null;
     this.saveToStorage();
