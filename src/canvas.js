@@ -58,6 +58,7 @@ export class MeasureCanvas {
 
     this.mode = 'draw'; // 'draw' | 'check' | 'pan'
     this.showCheckLines = true;
+    this.showLabels = true;
     this.layerVisibility = {
       checks: true,
       beams: true,
@@ -160,6 +161,11 @@ export class MeasureCanvas {
   setShowCheckLines(show) {
     this.showCheckLines = Boolean(show);
     this.layerVisibility.checks = Boolean(show);
+    this.render();
+  }
+
+  setShowLabels(show) {
+    this.showLabels = Boolean(show);
     this.render();
   }
 
@@ -1129,12 +1135,11 @@ export class MeasureCanvas {
           lengthCm: state.previewLengthCm
         });
       }
-    } else if (state.kind === 'ref_line' && state.previewLengthCm > 0.2) {
-      if (this.cb && this.cb.onFinishDrawRefLine) {
-        this.cb.onFinishDrawRefLine({
-          p1: state.startSnap.anchor,
-          p2: state.endSnap.anchor
-        });
+    } else if (state.kind === 'ref_line') {
+      const p1 = state.startSnap && state.startSnap.anchor;
+      const p2 = state.endSnap && state.endSnap.anchor;
+      if (p1 && p2 && distance(p1, p2) > 0.5 && this.cb && this.cb.onFinishDrawRefLine) {
+        this.cb.onFinishDrawRefLine({ p1, p2 });
       }
     } else if (state.kind === 'ceiling_zone' && state.rect.widthCm >= 5 && state.rect.depthCm >= 5) {
       if (this.cb && this.cb.onFinishDrawCeilingZone) {
@@ -1695,8 +1700,8 @@ export class MeasureCanvas {
     ctx.stroke();
     if (isLow) ctx.setLineDash([]);
 
-    // LOD 防重疊：線段在螢幕投影超過 36px 才繪製尺寸標籤
-    if (screenLen >= 36 || isSelected) {
+    // LOD 防重疊：線段在螢幕投影超過 36px 才繪製尺寸標籤（關閉標籤時僅選取態顯示）
+    if ((this.showLabels && screenLen >= 36) || isSelected) {
       let label = formatCm(seg.length);
       if (isLow) {
         const hVal = Number.isFinite(seg.wallHeightCm) && seg.wallHeightCm > 0 ? seg.wallHeightCm : 110;
@@ -1747,7 +1752,7 @@ export class MeasureCanvas {
       ctx.fill();
     }
 
-    if (screenLen >= 44 || isSelected) {
+    if ((this.showLabels && screenLen >= 44) || isSelected) {
       const diffStr = formatSignedCm(ev.diff);
       const fullText = `${cl.label} ${formatCm(cl.measuredLength)} (Δ${diffStr})`;
       const shortText = `${cl.label} (Δ${diffStr})`;
@@ -2073,7 +2078,7 @@ export class MeasureCanvas {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    if (w >= 46 && h >= 26) {
+    if ((this.showLabels && w >= 46 && h >= 26) || isSelected) {
       let valLabel;
       if (isFloor) {
         const flStr = Math.abs(z.heightCm) < 0.05 ? '±0.0' : formatSignedCm(z.heightCm);
@@ -2159,7 +2164,7 @@ export class MeasureCanvas {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    if (screenLen >= 40 || isSelected) {
+    if ((this.showLabels && screenLen >= 40) || isSelected) {
       const depthPart = bg.depthCm !== null ? ` D:${formatCm(bg.depthCm)}` : '';
       const text = `${bg.beam.label} 梁底 ${formatCm(bg.bottomHeightCm)}${depthPart}`;
       this.drawAlignedPillLabel(ctx, s1, s2, text, {
@@ -2227,7 +2232,7 @@ export class MeasureCanvas {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    if (isSelected || screenLen >= 60) {
+    if (isSelected || (this.showLabels && screenLen >= 60)) {
       const lenCm = distance(rl.p1, rl.p2);
       this.drawAlignedPillLabel(ctx, s1, s2, `REF ${formatCm(lenCm)}`, {
         offsetPx: -12,
@@ -2296,7 +2301,7 @@ export class MeasureCanvas {
     const wPx = Math.hypot(corners[1].x - corners[0].x, corners[1].y - corners[0].y);
     const dPx = Math.hypot(corners[3].x - corners[0].x, corners[3].y - corners[0].y);
     const longSidePx = Math.max(wPx, dPx);
-    if (longSidePx >= 24 || isSelected) {
+    if ((this.showLabels && longSidePx >= 24) || isSelected) {
       const hPart = Number.isFinite(item.heightCm) && item.heightCm > 0 ? ` H${formatCm(item.heightCm)}` : '';
       const fullLabel = `${item.name} ${formatCm(item.widthCm)}×${formatCm(item.depthCm)}${hPart}`;
       const shortLabel = String(item.name || '').trim() || (isFixed ? '櫃' : '家具');
@@ -2440,7 +2445,7 @@ export class MeasureCanvas {
       if (labelAngle > Math.PI / 2 || labelAngle <= -Math.PI / 2) labelAngle += Math.PI;
     }
 
-    if (maxSpanPx >= 20 || isSelected) {
+    if ((this.showLabels && maxSpanPx >= 20) || isSelected) {
       const shortLabel = String(col.name || '柱').trim();
       ctx.font = '700 11px -apple-system, BlinkMacSystemFont, "Noto Sans TC", sans-serif';
       const fullBoxW = ctx.measureText(label).width + 10;
@@ -2566,12 +2571,16 @@ export class MeasureCanvas {
     ctx.textBaseline = 'middle';
     ctx.fillText('🎙', sp.x, sp.y + 0.5);
 
-    // LOD 標籤：放大顯示完整標題；中等縮小僅顯示「#編號 (時長)」；大幅縮小僅留圖釘
+    // LOD 標籤：放大顯示完整標題；中等縮小僅顯示「#編號 (時長)」；大幅縮小或關閉標籤時僅留圖釘
     let pillText = null;
-    if (isSelected || scale >= 0.75) {
+    if (isSelected) {
       pillText = `#${pinIndex} ${shortTitle} (${durTag})`;
-    } else if (scale >= 0.4) {
-      pillText = `#${pinIndex} (${durTag})`;
+    } else if (this.showLabels) {
+      if (scale >= 0.75) {
+        pillText = `#${pinIndex} ${shortTitle} (${durTag})`;
+      } else if (scale >= 0.4) {
+        pillText = `#${pinIndex} (${durTag})`;
+      }
     }
 
     if (pillText) {

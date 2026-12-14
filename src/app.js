@@ -56,6 +56,7 @@ class MeasureApp {
     this.groupPickMode = false;
     this.groupPickGroupId = null;
     this.groupBypassMode = false;
+    this.showLabels = true;
     this.layerVisibility = this.loadLayerVisibilityPref();
     this.toastTimer = null;
 
@@ -158,6 +159,7 @@ class MeasureApp {
       modeDraw: document.getElementById('modeDraw'),
       modeFurniture: document.getElementById('modeFurniture'),
       modeStructure: document.getElementById('modeStructure'),
+      btnToggleLabels: document.getElementById('btnToggleLabels'),
       modePan: document.getElementById('modePan'),
       btnCheckList: document.getElementById('btnCheckList'),
       checkCountBadge: document.getElementById('checkCountBadge'),
@@ -1219,6 +1221,13 @@ class MeasureApp {
       this.closeFloatingPanels();
       this.setMode(this.structureSubMode || 'beam');
     });
+    this.el.btnToggleLabels.addEventListener('click', () => {
+      this.closeFloatingPanels();
+      this.showLabels = !this.showLabels;
+      this.canvasCtrl.setShowLabels(this.showLabels);
+      this.syncUi();
+      this.showToast(this.showLabels ? '🏷️ 已顯示圖面文字標籤' : '🏷️ 已隱藏圖面文字標籤（點選物件仍可查看）');
+    });
     this.el.modePan.addEventListener('click', () => {
       this.closeFloatingPanels();
       const nextMode = this.mode === 'pan' ? 'draw' : 'pan';
@@ -1733,6 +1742,9 @@ class MeasureApp {
     this.el.modeDraw.classList.toggle('active', this.mode === 'draw');
     this.el.modeFurniture.classList.toggle('active', this.mode === 'furniture');
     this.el.modeStructure.classList.toggle('active', isStructMode);
+    if (this.el.btnToggleLabels) {
+      this.el.btnToggleLabels.classList.toggle('active', this.showLabels);
+    }
     this.el.modePan.classList.toggle('active', this.mode === 'pan');
     this.el.modePan.textContent = this.mode === 'pan' ? '✓ 取消純平移鎖定' : '✥ 純平移檢視模式';
 
@@ -4051,6 +4063,7 @@ class MeasureApp {
     this.groupPickMode = false;
     this.groupPickGroupId = null;
     this.groupBypassMode = false;
+    this.showLabels = true;
     if (gid && this.store.getGroupMembers(gid).length <= 1) {
       // 若只剩單一物件則自動清除無意義的群組標籤
       const members = this.store.getGroupMembers(gid);
