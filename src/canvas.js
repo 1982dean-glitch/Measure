@@ -588,15 +588,37 @@ export class MeasureCanvas {
     }
 
     if (this.mode === 'furniture' || this.mode === 'column') {
-      // 統一單手手勢：空白或未選取物件上滑動＝單指平移；點一下交由 handleTap 選取／編輯／放置
-      this.dragState = {
-        kind: 'pan',
+      // 方案 A 統一單手手勢：滑動＝單指平移、雙擊按住＝單指縮放、空白處長按 0.3s＝放置新物件
+      const targetMode = this.mode;
+      const pendingState = {
+        kind: 'draw-pending',
+        pendingMode: targetMode,
         pointerId: e.pointerId,
+        pointerType: e.pointerType,
         downScreen: pt,
         startScreen: pt,
         lastScreen: pt,
+        currentScreen: pt,
+        worldPt,
         moved: false
       };
+      this.dragState = pendingState;
+      this.clearLongPressTimer();
+      this.longPressTimer = setTimeout(() => {
+        this.longPressTimer = null;
+        if (this.dragState !== pendingState || pendingState.moved) return;
+        try {
+          if (navigator && typeof navigator.vibrate === 'function') navigator.vibrate(18);
+        } catch (_) {}
+        this.dragState = null;
+        this.lastTapInfo = null;
+        if (targetMode === 'furniture' && this.cb && this.cb.onPlaceFurnitureAt) {
+          this.cb.onPlaceFurnitureAt(pendingState.worldPt);
+        } else if (targetMode === 'column' && this.cb && this.cb.onPlaceColumnAt) {
+          this.cb.onPlaceColumnAt(pendingState.worldPt);
+        }
+        this.render();
+      }, LONG_PRESS_DRAW_MS);
       return;
     }
 
@@ -1232,31 +1254,7 @@ export class MeasureCanvas {
       }
     }
 
-    // 10. 家具／獨立柱模式點空白處：若原本有選取先取消選取，否則開啟放置彈窗定位於該點
-    const hadAnySelection = Boolean(
-      this.store.selectedSegmentId ||
-      this.store.selectedCheckLineId ||
-      this.store.selectedBeamId ||
-      this.store.selectedCeilingZoneId ||
-      this.store.selectedFurnitureId ||
-      this.store.selectedColumnId ||
-      this.store.selectedVoiceNoteId ||
-      this.store.selectedOpening
-    );
-    if (this.mode === 'furniture' && !hadAnySelection) {
-      if (this.cb && this.cb.onPlaceFurnitureAt) {
-        this.cb.onPlaceFurnitureAt(worldPt);
-      }
-      return true;
-    }
-    if (this.mode === 'column' && !hadAnySelection) {
-      if (this.cb && this.cb.onPlaceColumnAt) {
-        this.cb.onPlaceColumnAt(worldPt);
-      }
-      return true;
-    }
-
-    // 11. 點空白處取消選取
+    // 10. 點空白處一律只取消選取（回傳 false 以保留 Google Maps 雙擊按住單指縮放手勢；家具／獨立柱改由長按 0.3s 放置）
     this.store.clearSelections();
     return false;
   }

@@ -1105,6 +1105,7 @@ class MeasureApp {
     this.el.modeFurniture.addEventListener('click', () => {
       this.closeFloatingPanels();
       this.setMode('furniture');
+      this.showToast('家具模式：長按空白 0.3 秒放置｜滑動平移、雙擊按住縮放');
     });
     this.el.modeStructure.addEventListener('click', () => {
       this.closeFloatingPanels();
@@ -1143,6 +1144,7 @@ class MeasureApp {
     this.el.btnSubColumn.addEventListener('click', () => {
       this.structureSubMode = 'column';
       this.setMode('column');
+      this.showToast('獨立柱模式：長按空白 0.3 秒放置｜滑動平移、雙擊按住縮放');
     });
     this.el.btnSubBeam.addEventListener('click', () => {
       this.structureSubMode = 'beam';
@@ -1274,7 +1276,7 @@ class MeasureApp {
       this.el.checkListModal.classList.add('hidden');
       if (this.listTab === 'furniture') {
         this.setMode('furniture');
-        this.showToast('在圖面上點一下即可放置家具／固定櫃（結構 → 獨立柱可放柱）');
+        this.showToast('在圖面空白處長按 0.3 秒即可放置家具／固定櫃（結構 → 獨立柱可放柱）');
       } else if (this.listTab === 'voice') {
         this.toggleVoiceRecording();
       } else {
