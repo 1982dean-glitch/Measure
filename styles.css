@@ -266,7 +266,7 @@ input {
   overflow: hidden;
   text-overflow: ellipsis;
   pointer-events: none;
-  z-index: 30;
+  z-index: 100;
 }
 
 .hud-btn {
@@ -914,6 +914,17 @@ input {
   color: var(--danger);
   border-color: rgba(248, 113, 113, 0.45);
   background: rgba(248, 113, 113, 0.1);
+}
+
+.inline-error-text {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(248, 113, 113, 0.14);
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .secondary-full-btn.accent-outline-btn {

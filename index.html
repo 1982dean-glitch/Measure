@@ -39,9 +39,6 @@
         </div>
       </div>
 
-      <!-- 中上輕量暫時提示（不常駐佔位） -->
-      <div id="toastBanner" class="toast-banner toast-floating hidden"></div>
-
       <!-- 右上角現場錄音捷徑 -->
       <div class="hud-top-right">
         <button id="btnRecordVoice" class="hud-btn voice-rec-btn glass-pill-btn" type="button" title="一鍵開始或停止離線現場錄音">🎙️ 錄音</button>
@@ -143,12 +140,14 @@
             <button id="btnQuickCloseSel2" class="quick-chip-btn muted" type="button" aria-label="取消選取">✕</button>
           </div>
 
-          <!-- 選取門窗：單開門開向與絞鏈一鍵翻轉 / 編輯 / 刪除 -->
+          <!-- 選取門窗：沿牆移動 / 距牆定位 / 編輯 / 刪除 / 單開門翻轉 -->
           <div id="openingQuickActions" class="quick-group hidden">
-            <button id="btnQuickFlipSwing" class="quick-chip-btn accent" type="button">⇄ 內外開</button>
-            <button id="btnQuickFlipHinge" class="quick-chip-btn" type="button">⟲ 絞鏈</button>
-            <button id="btnQuickEditOpening" class="quick-chip-btn" type="button">✎ 編輯</button>
+            <button id="btnQuickMoveOpening" class="quick-chip-btn" type="button" title="按住高亮門窗即可沿牆拖曳平移">✥ 移動</button>
+            <button id="btnQuickWallDistOpening" class="quick-chip-btn" type="button" title="輸入距「起」或「終」牆角實測距離定位">📍 距牆</button>
+            <button id="btnQuickEditOpening" class="quick-chip-btn accent" type="button">✎ 編輯</button>
             <button id="btnQuickDeleteOpening" class="quick-chip-btn danger" type="button">🗑 刪除</button>
+            <button id="btnQuickFlipSwing" class="quick-chip-btn" type="button">⇄ 內外開</button>
+            <button id="btnQuickFlipHinge" class="quick-chip-btn" type="button">⟲ 絞鏈</button>
             <button id="btnQuickCloseSel3" class="quick-chip-btn muted" type="button" aria-label="取消選取">✕</button>
           </div>
 
@@ -509,6 +508,7 @@
       </div>
 
       <div class="wall-modal-actions">
+        <p id="openingModalError" class="inline-error-text hidden"></p>
         <button id="btnSaveOpening" class="primary-full-btn" type="button">儲存門窗</button>
         <button id="btnDeleteOpening" class="secondary-full-btn danger-text hidden" type="button">刪除此門窗</button>
       </div>
@@ -975,6 +975,44 @@
       </div>
     </div>
   </div>
+
+  <!-- 門窗沿牆距牆角定位獨立小彈窗（距「起」/「終」雙向連動＋可用範圍提示） -->
+  <div id="openingWallDistModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="sheet-card">
+      <div class="sheet-header">
+        <div>
+          <h2 id="openingWallDistTitle" class="sheet-title">門窗距牆角定位</h2>
+          <p id="openingWallDistSub" class="sheet-subtitle">本牆總長 0.0 cm（畫布已標示 起／終）</p>
+        </div>
+        <button id="btnCloseOpeningWallDistModal" class="text-btn" type="button">取消</button>
+      </div>
+
+      <div class="option-box">
+        <div class="wall-inline-head">
+          <span id="openingWallDistRange" class="option-label">可用範圍：0.0 ～ 0.0 cm</span>
+          <button id="btnCenterOpeningWallDist" class="side-chip" type="button">置中</button>
+        </div>
+        <div class="two-col-inputs">
+          <label class="field-label">
+            <span>距「起」牆角 (cm)</span>
+            <input id="openingWallDistStartInput" class="text-input" type="number" inputmode="decimal" step="0.5" min="0" placeholder="0.0" />
+          </label>
+          <label class="field-label">
+            <span>距「終」牆角 (cm)</span>
+            <input id="openingWallDistEndInput" class="text-input" type="number" inputmode="decimal" step="0.5" min="0" placeholder="0.0" />
+          </label>
+        </div>
+      </div>
+
+      <div class="wall-modal-actions">
+        <p id="openingWallDistError" class="inline-error-text hidden"></p>
+        <button id="btnApplyOpeningWallDist" class="primary-full-btn" type="button">✓ 套用位置</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 全域中上輕量暫時提示（置於所有彈窗之上） -->
+  <div id="toastBanner" class="toast-banner toast-floating hidden"></div>
 
   <script type="module" src="./src/app.js"></script>
 </body>

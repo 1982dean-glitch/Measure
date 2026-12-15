@@ -2433,3 +2433,66 @@ export function computeShiftedCheckLineAnchors({ checkLine, project, deltaWorld 
     shiftCm: round1(clampedShift)
   };
 }
+
+/**
+ * 計算單面牆上指定門窗不與其他門窗重疊的所有合法起始偏移區間 [minOffset, maxOffset]
+ */
+export function getOpeningValidIntervals(segment, openingId, widthCm) {
+  const segLen = Number(segment && segment.length) || 0;
+  const w = Math.max(0, Number(widthCm) || 0);
+  const maxAllowed = segLen - w;
+  if (maxAllowed < -0.05) return [];
+
+  const others = (Array.isArray(segment && segment.openings) ? segment.openings : [])
+    .filter((o) => o && o.id !== openingId)
+    .map((o) => {
+      const a = Math.max(0, Number(o.offsetFromStartCm) || 0);
+      const b = Math.min(segLen, a + (Number(o.widthCm) || 0));
+      return [a, b];
+    })
+    .filter(([a, b]) => b - a > 0.1)
+    .sort((x, y) => x[0] - y[0]);
+
+  const intervals = [];
+  let cursor = 0;
+  for (const [oa, ob] of others) {
+    const endBound = Math.min(maxAllowed, oa - w);
+    if (endBound >= cursor - 0.05) {
+      intervals.push([round1(cursor), round1(Math.max(cursor, endBound))]);
+    }
+    cursor = Math.max(cursor, ob);
+  }
+  if (maxAllowed >= cursor - 0.05) {
+    intervals.push([round1(cursor), round1(Math.max(cursor, maxAllowed))]);
+  }
+  return intervals;
+}
+
+/**
+ * 沿牆拖曳門窗時，自動擋住不與其他門窗重疊（拖過隔壁門窗中心時可跳越至另一側空檔），並於邊緣微幅磁吸
+ */
+export function resolveNonOverlappingOpeningOffset(segment, openingId, widthCm, desiredOffset, { snapCm = 1.5 } = {}) {
+  const intervals = getOpeningValidIntervals(segment, openingId, widthCm);
+  if (intervals.length === 0) return null;
+
+  let bestInterval = intervals[0];
+  let bestDist = Infinity;
+  for (const iv of intervals) {
+    const dist = desiredOffset < iv[0] ? iv[0] - desiredOffset : desiredOffset > iv[1] ? desiredOffset - iv[1] : 0;
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestInterval = iv;
+    }
+  }
+
+  let next = Math.max(bestInterval[0], Math.min(bestInterval[1], desiredOffset));
+  if (snapCm > 0) {
+    if (Math.abs(next - bestInterval[0]) <= snapCm) next = bestInterval[0];
+    else if (Math.abs(next - bestInterval[1]) <= snapCm) next = bestInterval[1];
+  }
+  return {
+    offset: round1(next),
+    interval: bestInterval,
+    intervals
+  };
+}

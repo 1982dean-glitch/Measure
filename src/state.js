@@ -769,8 +769,8 @@ export class MeasureStore {
     return op;
   }
 
-  updateOpening(segmentId, openingId, patch) {
-    this.pushHistory();
+  updateOpening(segmentId, openingId, patch, { recordHistory = true } = {}) {
+    if (recordHistory) this.pushHistory();
     const p = this.project;
     const seg = p.segments.find((s) => s.id === segmentId);
     if (!seg || !Array.isArray(seg.openings)) return false;

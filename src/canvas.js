@@ -34,6 +34,7 @@ import {
   findNearestReferenceWallsForObject,
   canShiftCheckLine,
   computeShiftedCheckLineAnchors,
+  resolveNonOverlappingOpeningOffset,
   computeProjectBounds,
   chooseGridStepCm
 } from './geometry.js';
@@ -377,6 +378,34 @@ export class MeasureCanvas {
       }
     }
 
+    if (this.store.selectedOpening) {
+      const selOp = this.store.selectedOpening;
+      const hitOp = findNearestOpening(worldPt, project, this.view, 22);
+      if (hitOp && hitOp.segment.id === selOp.segmentId && hitOp.opening.id === selOp.openingId) {
+        const seg = hitOp.segment;
+        const op = hitOp.opening;
+        const ep = getSegmentEndpoints(seg, nodeMap);
+        const segLen = ep ? distance(ep.p1, ep.p2) : 0;
+        if (ep && segLen > 1e-6) {
+          this.dragState = {
+            kind: 'drag-opening',
+            pointerId: e.pointerId,
+            downScreen: pt,
+            moved: false,
+            segmentId: seg.id,
+            openingId: op.id,
+            startOffset: Number(op.offsetFromStartCm) || 0,
+            ux: (ep.p2.x - ep.p1.x) / segLen,
+            uy: (ep.p2.y - ep.p1.y) / segLen,
+            grabWorld: worldPt,
+            historyPushed: false
+          };
+          this.render();
+          return;
+        }
+      }
+    }
+
     if (this.store.selectedColumnId && this.layerVisibility.columns) {
       const hitSelCol = findNearestColumn(
         worldPt,
@@ -581,6 +610,34 @@ export class MeasureCanvas {
             furnitureId: selFurn.id,
             startX: selFurn.x,
             startY: selFurn.y,
+            grabWorld: worldPt,
+            historyPushed: false
+          };
+          this.render();
+          return;
+        }
+      }
+    }
+
+    if (this.store.selectedOpening) {
+      const selOp = this.store.selectedOpening;
+      const hitOp = findNearestOpening(worldPt, project, this.view, 22);
+      if (hitOp && hitOp.segment.id === selOp.segmentId && hitOp.opening.id === selOp.openingId) {
+        const seg = hitOp.segment;
+        const op = hitOp.opening;
+        const ep = getSegmentEndpoints(seg, nodeMap);
+        const segLen = ep ? distance(ep.p1, ep.p2) : 0;
+        if (ep && segLen > 1e-6) {
+          this.dragState = {
+            kind: 'drag-opening',
+            pointerId: e.pointerId,
+            downScreen: pt,
+            moved: false,
+            segmentId: seg.id,
+            openingId: op.id,
+            startOffset: Number(op.offsetFromStartCm) || 0,
+            ux: (ep.p2.x - ep.p1.x) / segLen,
+            uy: (ep.p2.y - ep.p1.y) / segLen,
             grabWorld: worldPt,
             historyPushed: false
           };
@@ -919,6 +976,33 @@ export class MeasureCanvas {
             { start: shifted.start, end: shifted.end },
             { recordHistory: false }
           );
+          this.render();
+        }
+      }
+      return;
+    }
+
+    if (this.dragState.kind === 'drag-opening') {
+      if (dragDistPx > 8) this.dragState.moved = true;
+      if (this.dragState.moved) {
+        const seg = (this.store.project.segments || []).find((s) => s.id === this.dragState.segmentId);
+        const op = seg && Array.isArray(seg.openings)
+          ? seg.openings.find((o) => o.id === this.dragState.openingId)
+          : null;
+        if (seg && op) {
+          if (!this.dragState.historyPushed) {
+            this.store.pushHistory();
+            this.dragState.historyPushed = true;
+          }
+          const curWorld = screenToWorld(pt, this.view);
+          const dx = curWorld.x - this.dragState.grabWorld.x;
+          const dy = curWorld.y - this.dragState.grabWorld.y;
+          const deltaAlong = dx * this.dragState.ux + dy * this.dragState.uy;
+          const desired = this.dragState.startOffset + deltaAlong;
+          const resolved = resolveNonOverlappingOpeningOffset(seg, op.id, op.widthCm, desired, { snapCm: 1.5 });
+          if (resolved) {
+            this.store.updateOpening(seg.id, op.id, { offsetFromStartCm: resolved.offset }, { recordHistory: false });
+          }
           this.render();
         }
       }
@@ -1455,6 +1539,63 @@ export class MeasureCanvas {
         selOpening && selOpening.segmentId === og.segment.id && selOpening.openingId === og.opening.id
       );
       this.drawOpeningSymbol(ctx, og, isOpSel);
+    }
+
+    // 拖曳門窗平移時，即時顯示該牆「起／終」標記與門窗兩側距牆角實測距離
+    if (this.dragState && this.dragState.kind === 'drag-opening' && this.dragState.moved) {
+      const dragSeg = (project.segments || []).find((s) => s.id === this.dragState.segmentId);
+      const dragOp = dragSeg && Array.isArray(dragSeg.openings)
+        ? dragSeg.openings.find((o) => o.id === this.dragState.openingId)
+        : null;
+      const ep = dragSeg ? getSegmentEndpoints(dragSeg, nodeMap) : null;
+      if (dragSeg && dragOp && ep) {
+        const len = Math.max(1e-6, distance(ep.p1, ep.p2));
+        const ux = (ep.p2.x - ep.p1.x) / len;
+        const uy = (ep.p2.y - ep.p1.y) / len;
+        const nx = -uy;
+        const ny = ux;
+        const offStart = Math.max(0, Number(dragOp.offsetFromStartCm) || 0);
+        const widthCm = Math.max(0, Number(dragOp.widthCm) || 0);
+        const offEnd = Math.max(0, dragSeg.length - offStart - widthCm);
+        this.drawEndpointBadge(ctx, worldToScreen(ep.p1, this.view), '起', '#38bdf8');
+        this.drawEndpointBadge(ctx, worldToScreen(ep.p2, this.view), '終', '#fbbf24');
+
+        const drawDistPill = (worldPt, text, accent) => {
+          const sp = worldToScreen(worldPt, this.view);
+          ctx.save();
+          ctx.font = '700 11px sans-serif';
+          const padX = 7;
+          const tw = ctx.measureText(text).width;
+          const bw = tw + padX * 2;
+          const bh = 20;
+          ctx.fillStyle = 'rgba(13, 19, 26, 0.94)';
+          ctx.strokeStyle = accent;
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.roundRect(sp.x - bw / 2, sp.y - bh / 2, bw, bh, 6);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#f1f5f9';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(text, sp.x, sp.y + 0.5);
+          ctx.restore();
+        };
+
+        const offsetWorld = 24 / Math.max(0.2, this.view.scale);
+        const startMid = offStart * 0.5;
+        const endMid = offStart + widthCm + offEnd * 0.5;
+        drawDistPill(
+          { x: ep.p1.x + ux * startMid + nx * offsetWorld, y: ep.p1.y + uy * startMid + ny * offsetWorld },
+          `起 ${formatCm(offStart)}`,
+          '#38bdf8'
+        );
+        drawDistPill(
+          { x: ep.p1.x + ux * endMid + nx * offsetWorld, y: ep.p1.y + uy * endMid + ny * offsetWorld },
+          `終 ${formatCm(offEnd)}`,
+          '#fbbf24'
+        );
+      }
     }
 
     // 4d. 若目前有選取牆線，顯示「起 / 終」徽章與兩側「偏心方向可點擊箭頭手柄」

@@ -18,7 +18,8 @@ import {
   computeWallAttachedFurniturePose,
   findNearestReferenceWallsForObject,
   computeObjectPosFromWallDistances,
-  canShiftCheckLine
+  canShiftCheckLine,
+  getOpeningValidIntervals
 } from './geometry.js';
 import {
   saveAudioBlob,
@@ -123,6 +124,8 @@ class MeasureApp {
       btnQuickEditFurn: document.getElementById('btnQuickEditFurn'),
       btnQuickCloseSel2: document.getElementById('btnQuickCloseSel2'),
       openingQuickActions: document.getElementById('openingQuickActions'),
+      btnQuickMoveOpening: document.getElementById('btnQuickMoveOpening'),
+      btnQuickWallDistOpening: document.getElementById('btnQuickWallDistOpening'),
       btnQuickFlipSwing: document.getElementById('btnQuickFlipSwing'),
       btnQuickFlipHinge: document.getElementById('btnQuickFlipHinge'),
       btnQuickEditOpening: document.getElementById('btnQuickEditOpening'),
@@ -213,8 +216,21 @@ class MeasureApp {
       openingHeightInput: document.getElementById('openingHeightInput'),
       openingSillField: document.getElementById('openingSillField'),
       openingSillInput: document.getElementById('openingSillInput'),
+      openingModalError: document.getElementById('openingModalError'),
       btnSaveOpening: document.getElementById('btnSaveOpening'),
       btnDeleteOpening: document.getElementById('btnDeleteOpening'),
+
+      // 門窗距牆角獨立小彈窗
+      openingWallDistModal: document.getElementById('openingWallDistModal'),
+      openingWallDistTitle: document.getElementById('openingWallDistTitle'),
+      openingWallDistSub: document.getElementById('openingWallDistSub'),
+      btnCloseOpeningWallDistModal: document.getElementById('btnCloseOpeningWallDistModal'),
+      openingWallDistRange: document.getElementById('openingWallDistRange'),
+      btnCenterOpeningWallDist: document.getElementById('btnCenterOpeningWallDist'),
+      openingWallDistStartInput: document.getElementById('openingWallDistStartInput'),
+      openingWallDistEndInput: document.getElementById('openingWallDistEndInput'),
+      openingWallDistError: document.getElementById('openingWallDistError'),
+      btnApplyOpeningWallDist: document.getElementById('btnApplyOpeningWallDist'),
 
       // 全域預設牆厚彈窗
       wallDefaultModal: document.getElementById('wallDefaultModal'),
@@ -501,6 +517,11 @@ class MeasureApp {
         if (depth === 0) this.pushBackGuard();
         return;
       }
+      if (!this.el.openingWallDistModal.classList.contains('hidden')) {
+        this.closeOpeningWallDistModal();
+        if (depth === 0) this.pushBackGuard();
+        return;
+      }
       if (!this.el.wallDistModal.classList.contains('hidden')) {
         this.el.wallDistModal.classList.add('hidden');
         if (depth === 0) this.pushBackGuard();
@@ -762,6 +783,12 @@ class MeasureApp {
       }
       const f = (this.store.project.extensions.furniture || []).find((x) => x.id === this.store.selectedFurnitureId);
       if (f) this.openFurnitureModalForEdit(f);
+    });
+    this.el.btnQuickMoveOpening.addEventListener('click', () => {
+      this.showToast('請直接按住高亮門窗沿牆拖曳平移');
+    });
+    this.el.btnQuickWallDistOpening.addEventListener('click', () => {
+      this.openOpeningWallDistModal();
     });
     this.el.btnQuickFlipSwing.addEventListener('click', () => {
       const sel = this.store.selectedOpening;
@@ -1150,7 +1177,11 @@ class MeasureApp {
 
     this.el.openingWidthInput.addEventListener('input', () => {
       if (this.openingDraft) this.openingDraft.widthTouched = true;
+      this.setOpeningModalError('');
       this.syncOpeningWidthChipHighlight();
+    });
+    this.el.openingOffsetInput.addEventListener('input', () => {
+      this.setOpeningModalError('');
     });
 
     this.el.openingAnchorGroup.querySelectorAll('.side-chip[data-anchor]').forEach((btn) => {
@@ -1323,6 +1354,22 @@ class MeasureApp {
     });
     this.el.btnCycleWallRefs.addEventListener('click', () => this.cycleWallDistReferences());
     this.el.btnApplyWallDist.addEventListener('click', () => this.applyWallDistModal());
+
+    // 門窗距牆角獨立小彈窗事件（距「起」/「終」雙向連動）
+    this.el.btnCloseOpeningWallDistModal.addEventListener('click', () => this.closeOpeningWallDistModal());
+    this.el.openingWallDistModal.addEventListener('click', (e) => {
+      if (e.target === this.el.openingWallDistModal) this.closeOpeningWallDistModal();
+    });
+    this.el.openingWallDistStartInput.addEventListener('input', () => {
+      this.syncOpeningWallDistInputs('start');
+    });
+    this.el.openingWallDistEndInput.addEventListener('input', () => {
+      this.syncOpeningWallDistInputs('end');
+    });
+    this.el.btnCenterOpeningWallDist.addEventListener('click', () => {
+      this.centerOpeningWallDist();
+    });
+    this.el.btnApplyOpeningWallDist.addEventListener('click', () => this.applyOpeningWallDistModal());
 
     // 大鍵盤事件
     this.el.btnKeypadCancel.addEventListener('click', () => this.closeKeypad());
@@ -1976,6 +2023,7 @@ class MeasureApp {
     this.el.openingHeightInput.value = existingOp && Number.isFinite(existingOp.heightCm) ? String(existingOp.heightCm) : '';
     this.el.openingSillInput.value = existingOp && Number.isFinite(existingOp.sillHeightCm) ? String(existingOp.sillHeightCm) : '';
     this.el.btnDeleteOpening.classList.toggle('hidden', !existingOp);
+    this.setOpeningModalError('');
 
     this.renderOpeningModalUi();
     this.el.openingModal.classList.remove('hidden');
@@ -2031,23 +2079,41 @@ class MeasureApp {
     });
   }
 
+  setOpeningModalError(msg) {
+    if (!this.el.openingModalError) return;
+    if (msg) {
+      this.el.openingModalError.textContent = msg;
+      this.el.openingModalError.classList.remove('hidden');
+    } else {
+      this.el.openingModalError.textContent = '';
+      this.el.openingModalError.classList.add('hidden');
+    }
+  }
+
   saveOpeningModal() {
     if (!this.openingDraft) return;
     const seg = this.store.project.segments.find((s) => s.id === this.openingDraft.segmentId);
     if (!seg) return;
 
+    this.setOpeningModalError('');
     const width = parseFloat(this.el.openingWidthInput.value);
     const rawOffset = parseFloat(this.el.openingOffsetInput.value);
     if (!Number.isFinite(width) || width < 10) {
-      this.showToast('請輸入至少 10.0 cm 的開口寬度');
+      const msg = '請輸入至少 10.0 cm 的開口寬度';
+      this.setOpeningModalError(msg);
+      this.showToast(msg);
       return;
     }
     if (width > seg.length + 0.05) {
-      this.showToast(`開口寬度不可大於此牆總長 (${formatCm(seg.length)} cm)`);
+      const msg = `開口寬度不可大於此牆總長 (${formatCm(seg.length)} cm)`;
+      this.setOpeningModalError(msg);
+      this.showToast(msg);
       return;
     }
     if (!Number.isFinite(rawOffset) || rawOffset < 0) {
-      this.showToast('距牆角距離需大於等於 0');
+      const msg = '距牆角距離需大於等於 0';
+      this.setOpeningModalError(msg);
+      this.showToast(msg);
       return;
     }
 
@@ -2056,7 +2122,9 @@ class MeasureApp {
       : seg.length - rawOffset - width;
 
     if (offsetFromStart < -0.1 || offsetFromStart + width > seg.length + 0.1) {
-      this.showToast(`開口超出此牆範圍（總長 ${formatCm(seg.length)} cm），請檢查距離與寬度`);
+      const msg = `開口超出此牆範圍（距起 ${formatCm(offsetFromStart)} + 寬 ${formatCm(width)} > 牆長 ${formatCm(seg.length)} cm）`;
+      this.setOpeningModalError(msg);
+      this.showToast(msg);
       return;
     }
     offsetFromStart = Math.max(0, Math.min(seg.length - width, round1(offsetFromStart)));
@@ -4058,6 +4126,113 @@ class MeasureApp {
     }
     this.el.wallDistModal.classList.add('hidden');
     this.showToast(`已精準定位（距牆 ${formatCm(distA)} cm${Number.isFinite(distB) ? ` / ${formatCm(distB)} cm` : ''}）`);
+  }
+
+  openOpeningWallDistModal() {
+    const sel = this.store.selectedOpening;
+    if (!sel) return;
+    const seg = this.store.project.segments.find((s) => s.id === sel.segmentId);
+    const op = seg && Array.isArray(seg.openings) ? seg.openings.find((o) => o.id === sel.openingId) : null;
+    if (!seg || !op) return;
+
+    const intervals = getOpeningValidIntervals(seg, op.id, op.widthCm);
+    const curStart = Math.max(0, round1(op.offsetFromStartCm));
+    const curEnd = Math.max(0, round1(seg.length - curStart - op.widthCm));
+    const curInterval = intervals.find(([a, b]) => curStart >= a - 0.1 && curStart <= b + 0.1) || intervals[0] || [0, Math.max(0, round1(seg.length - op.widthCm))];
+
+    this.openingWallDistCtx = {
+      segmentId: seg.id,
+      openingId: op.id,
+      segLength: seg.length,
+      widthCm: op.widthCm,
+      intervals,
+      curInterval
+    };
+
+    const kindLabel = op.kind === 'door' ? '單開門' : op.kind === 'sliding_door' ? '拉門' : '窗戶';
+    this.el.openingWallDistTitle.textContent = `距牆角定位：${kindLabel} ${formatCm(op.widthCm)} cm`;
+    this.el.openingWallDistSub.textContent = `本牆總長 ${formatCm(seg.length)} cm（畫布已標示 起／終）`;
+    const rangeText = intervals.length > 0
+      ? intervals.map(([a, b]) => `${formatCm(a)}～${formatCm(b)}`).join('、')
+      : '無可用空間';
+    this.el.openingWallDistRange.textContent = `距「起」可用範圍：${rangeText} cm`;
+    this.el.openingWallDistStartInput.value = formatCm(curStart);
+    this.el.openingWallDistEndInput.value = formatCm(curEnd);
+    this.setOpeningWallDistError('');
+    this.el.openingWallDistModal.classList.remove('hidden');
+    if (this.pushBackGuard) this.pushBackGuard();
+  }
+
+  closeOpeningWallDistModal() {
+    this.openingWallDistCtx = null;
+    this.el.openingWallDistModal.classList.add('hidden');
+  }
+
+  setOpeningWallDistError(msg) {
+    if (!this.el.openingWallDistError) return;
+    if (msg) {
+      this.el.openingWallDistError.textContent = msg;
+      this.el.openingWallDistError.classList.remove('hidden');
+    } else {
+      this.el.openingWallDistError.textContent = '';
+      this.el.openingWallDistError.classList.add('hidden');
+    }
+  }
+
+  syncOpeningWallDistInputs(changedSide) {
+    if (!this.openingWallDistCtx) return;
+    this.setOpeningWallDistError('');
+    const { segLength, widthCm } = this.openingWallDistCtx;
+    if (changedSide === 'start') {
+      const s = parseFloat(this.el.openingWallDistStartInput.value);
+      if (Number.isFinite(s)) {
+        this.el.openingWallDistEndInput.value = formatCm(Math.max(0, round1(segLength - s - widthCm)));
+      }
+    } else {
+      const e = parseFloat(this.el.openingWallDistEndInput.value);
+      if (Number.isFinite(e)) {
+        this.el.openingWallDistStartInput.value = formatCm(Math.max(0, round1(segLength - e - widthCm)));
+      }
+    }
+  }
+
+  centerOpeningWallDist() {
+    if (!this.openingWallDistCtx) return;
+    const { segLength, widthCm, curInterval } = this.openingWallDistCtx;
+    const midStart = round1((curInterval[0] + curInterval[1]) / 2);
+    const midEnd = Math.max(0, round1(segLength - midStart - widthCm));
+    this.el.openingWallDistStartInput.value = formatCm(midStart);
+    this.el.openingWallDistEndInput.value = formatCm(midEnd);
+    this.setOpeningWallDistError('');
+  }
+
+  applyOpeningWallDistModal() {
+    if (!this.openingWallDistCtx) return;
+    const { segmentId, openingId, segLength, widthCm, intervals } = this.openingWallDistCtx;
+    const startVal = parseFloat(this.el.openingWallDistStartInput.value);
+    if (!Number.isFinite(startVal) || startVal < 0) {
+      const msg = '距「起」牆角距離需大於等於 0';
+      this.setOpeningWallDistError(msg);
+      this.showToast(msg);
+      return;
+    }
+    if (startVal + widthCm > segLength + 0.05) {
+      const msg = `超出本牆總長 ${formatCm(segLength)} cm，請縮小距離`;
+      this.setOpeningWallDistError(msg);
+      this.showToast(msg);
+      return;
+    }
+    const valid = intervals.some(([a, b]) => startVal >= a - 0.05 && startVal <= b + 0.05);
+    if (!valid) {
+      const msg = '此位置會與同牆其他門窗重疊，請改在可用範圍內';
+      this.setOpeningWallDistError(msg);
+      this.showToast(msg);
+      return;
+    }
+    const nextOffset = Math.max(0, Math.min(segLength - widthCm, round1(startVal)));
+    this.store.updateOpening(segmentId, openingId, { offsetFromStartCm: nextOffset });
+    this.closeOpeningWallDistModal();
+    this.showToast(`已定位門窗（距起 ${formatCm(nextOffset)} cm）`);
   }
 
   toggleGroupMemberPick(kind, id) {
