@@ -143,11 +143,12 @@
             <button id="btnQuickCloseSel2" class="quick-chip-btn muted" type="button" aria-label="取消選取">✕</button>
           </div>
 
-          <!-- 選取門窗：單開門開向與絞鏈一鍵翻轉 -->
+          <!-- 選取門窗：單開門開向與絞鏈一鍵翻轉 / 編輯 / 刪除 -->
           <div id="openingQuickActions" class="quick-group hidden">
             <button id="btnQuickFlipSwing" class="quick-chip-btn accent" type="button">⇄ 內外開</button>
             <button id="btnQuickFlipHinge" class="quick-chip-btn" type="button">⟲ 絞鏈</button>
             <button id="btnQuickEditOpening" class="quick-chip-btn" type="button">✎ 編輯</button>
+            <button id="btnQuickDeleteOpening" class="quick-chip-btn danger" type="button">🗑 刪除</button>
             <button id="btnQuickCloseSel3" class="quick-chip-btn muted" type="button" aria-label="取消選取">✕</button>
           </div>
 
@@ -839,19 +840,21 @@
         </div>
 
         <div class="manual-card">
-          <h3 class="manual-title">二、底部 4 顆主功能列</h3>
+          <h3 class="manual-title">二、底部 5 顆主功能列</h3>
           <ul class="manual-list">
             <li><strong>╱ 畫牆線</strong>：按端點拉牆（自動角度吸附與閉合），支援加減運算、雙軌語音、牆厚偏心、矮牆高度、中段分支與門窗。</li>
-            <li><strong>🛋️ 家具</strong>：長按空白放置活動家具／固定櫃（含辦公桌、公文櫃等預設），拖曳自動靠牆／鄰近家具磁吸。</li>
+            <li><strong>🛋️ 家具</strong>：長按空白放置活動家具／固定櫃（含辦公桌、公文櫃、OA 屏風 2.5cm 等預設），拖曳自動靠牆／鄰近家具磁吸，支援多選編組與「🔓 單選」暫時解鎖。</li>
             <li><strong>🏛️ 結構 ▴</strong>：展開<strong>天花落差</strong>（CH/SH/FL）、<strong>獨立柱</strong>（方柱／圓柱 S-COL）與<strong>外露梁</strong>（S-BEAM）。</li>
-            <li><strong>☰ 檢核表</strong>：展開<strong>新增十字／對角線</strong>（誤差比對與三邊定位校正）與<strong>清單總表</strong>。</li>
+            <li><strong>🏷️ 標籤</strong>：一鍵顯示／隱藏圖面文字標籤，方便檢視密集尺寸與門窗細節。</li>
+            <li><strong>☰ 檢核表</strong>：展開<strong>新增十字／對角線</strong>（誤差比對與三邊定位校正）、<strong>輔助參考線 (REF)</strong> 與<strong>清單總表</strong>。</li>
           </ul>
         </div>
 
         <div class="manual-card">
           <h3 class="manual-title">三、選取快捷列與圖層</h3>
           <ul class="manual-list">
-            <li><strong>🎛 參數·圖層</strong>：未選取時可設定角度、預設牆厚（12cm）、基準高程及 <strong>7 個圖層開關</strong>（純牆面／全開）。</li>
+            <li><strong>🎛 參數·圖層</strong>：未選取時可設定角度、預設牆厚（12cm）、基準高程及 <strong>8 個圖層開關</strong>（純牆面／全開）。</li>
+            <li><strong>🚪 門窗快捷列</strong>：選取已繪製門窗後，可快速切換內外開／絞鏈方向、點擊「✎ 編輯」調整尺寸，或直接點擊「🗑 刪除」。</li>
             <li><strong>📍 距牆定位</strong>：選取家具／獨立柱後可輸入單牆或雙牆實測淨距精準定位。</li>
             <li><strong>✥ 十字線平移</strong>：選取十字線後按住可上下／左右平行移動避開物件（牆角對角線維持鎖定）。</li>
           </ul>

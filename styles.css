@@ -397,6 +397,12 @@ input {
   color: var(--text-muted);
 }
 
+.quick-chip-btn.danger {
+  border-color: rgba(248, 113, 113, 0.55);
+  background: rgba(248, 113, 113, 0.16);
+  color: #fecaca;
+}
+
 #paramSummaryText {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -616,14 +622,14 @@ input {
   border-bottom: 2px solid var(--text);
 }
 
-/* 底部工具列（精簡 4 顆） */
+/* 底部工具列（5 顆同一列） */
 .bottom-bar {
   flex-shrink: 0;
   position: relative;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 4px;
-  padding: 6px 8px calc(8px + var(--safe-bottom));
+  grid-template-columns: repeat(5, 1fr);
+  gap: 2px;
+  padding: 6px 6px calc(8px + var(--safe-bottom));
   background: rgba(13, 19, 26, 0.96);
   border-top: 1px solid var(--border);
   z-index: 20;
@@ -631,12 +637,14 @@ input {
 
 .nav-btn {
   position: relative;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 2px;
   height: 52px;
+  padding: 0 2px;
   border-radius: 12px;
   border: 1px solid transparent;
   background: transparent;
@@ -658,12 +666,13 @@ input {
 .nav-label {
   font-size: 11px;
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .badge {
   position: absolute;
   top: 4px;
-  right: 14%;
+  right: 8%;
   min-width: 18px;
   height: 18px;
   padding: 0 5px;

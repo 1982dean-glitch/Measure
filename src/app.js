@@ -126,6 +126,7 @@ class MeasureApp {
       btnQuickFlipSwing: document.getElementById('btnQuickFlipSwing'),
       btnQuickFlipHinge: document.getElementById('btnQuickFlipHinge'),
       btnQuickEditOpening: document.getElementById('btnQuickEditOpening'),
+      btnQuickDeleteOpening: document.getElementById('btnQuickDeleteOpening'),
       btnQuickCloseSel3: document.getElementById('btnQuickCloseSel3'),
       checkQuickActions: document.getElementById('checkQuickActions'),
       btnQuickMoveCheck: document.getElementById('btnQuickMoveCheck'),
@@ -777,6 +778,13 @@ class MeasureApp {
     this.el.btnQuickEditOpening.addEventListener('click', () => {
       const sel = this.store.selectedOpening;
       if (sel) this.openOpeningModal(sel.segmentId, sel.openingId);
+    });
+    this.el.btnQuickDeleteOpening.addEventListener('click', () => {
+      const sel = this.store.selectedOpening;
+      if (!sel) return;
+      if (this.store.deleteOpening(sel.segmentId, sel.openingId)) {
+        this.showToast('已刪除門窗');
+      }
     });
     this.el.btnQuickMoveCheck.addEventListener('click', () => {
       const cl = (this.store.project.checkLines || []).find((c) => c.id === this.store.selectedCheckLineId);
@@ -1935,9 +1943,13 @@ class MeasureApp {
     }
   }
 
-  openOpeningModal(segmentId, existingOp = null) {
+  openOpeningModal(segmentId, existingOpOrId = null) {
     const seg = this.store.project.segments.find((s) => s.id === segmentId);
     if (!seg) return;
+
+    const existingOp = typeof existingOpOrId === 'string'
+      ? (seg.openings || []).find((o) => o.id === existingOpOrId) || null
+      : existingOpOrId;
 
     this.store.selectedSegmentId = segmentId;
     this.canvasCtrl.render();
